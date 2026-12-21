@@ -456,7 +456,7 @@
 				{#if labDev.date_received}
 					<span class="text-text-faint">Received: {labDev.date_received}</span>
 				{:else if labDev.date_expected}
-					<span class="text-text-faint">Expected {labDev.date_expected}</span>
+					<span class="text-text-faint">Expected: {labDev.date_expected}</span>
 				{/if}
 				{#if labDev.cost != null}
 					<span class="text-text-faint">${labDev.cost.toFixed(2)}</span>
@@ -562,7 +562,7 @@
 			<Select label="Lab" bind:value={devLabId} options={labOptions} />
 			<div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
 				<Input type="date" label="Date Submitted" class="h-[38px]" bind:value={devDateDroppedOff} />
-				<Input type="date" label="Expected ready" class="h-[38px]" bind:value={devDateExpected} />
+				<Input type="date" label="Expected Ready" class="h-[38px]" bind:value={devDateExpected} />
 				<Input type="date" label="Date Received" class="h-[38px]" bind:value={devDateReceived} />
 			</div>
 			<Input label="Cost" bind:value={devCost} type="number" step="0.01" placeholder="15.00" />

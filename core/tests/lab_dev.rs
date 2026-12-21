@@ -199,3 +199,29 @@ async fn expected_date_does_not_change_the_phase() {
     assert_eq!(group_key(&db, plain).await, 1);
     assert_eq!(group_key(&db, other).await, 1);
 }
+
+#[tokio::test]
+async fn edit_lab_dev_rejects_a_bad_expected_date() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db).await;
+    let input = CreateLabDev {
+        date_expected: Some("2026-12-28".to_string()),
+        ..new_lab_dev(roll)
+    };
+    let id = DevelopmentService::add_lab_dev(&db, input).await.unwrap();
+
+    let update = UpdateLabDev {
+        date_expected: Some(Some("next week".to_string())),
+        ..Default::default()
+    };
+    let err = DevelopmentService::edit_lab_dev(&db, id, update)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, DomainError::Validation(_)), "{err:?}");
+
+    let stored = DevelopmentService::get_lab_dev_by_id(&db, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.date_expected.as_deref(), Some("2026-12-28"));
+}
