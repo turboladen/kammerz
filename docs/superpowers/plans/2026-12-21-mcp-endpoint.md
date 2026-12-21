@@ -41,12 +41,12 @@ test harness). Copy its structure; do not write rmcp calls from memory.
 
 ## PR boundaries
 
-| PR | Tasks | Notes |
-|----|-------|-------|
+| PR | Tasks | Notes                                                  |
+| -- | ----- | ------------------------------------------------------ |
 | A  | 1     | Mechanical move. Merge and re-gate `main` before PR B. |
-| B  | 2–4   | Rule push-down. |
-| C  | 5     | `date_expected` column, backend and frontend. |
-| D  | 6–13  | The MCP endpoint. |
+| B  | 2–4   | Rule push-down.                                        |
+| C  | 5     | `date_expected` column, backend and frontend.          |
+| D  | 6–13  | The MCP endpoint.                                      |
 
 Beads: `bd` cannot open this project's database at the moment (schema v53, installed `bd` wants
 v74). Do not run `bd doctor --fix`. Ask the owner before migrating; until then this plan's
@@ -75,6 +75,7 @@ checkboxes are the task record.
 ### Task 1: Create the crate and move domain code into it
 
 **Files:**
+
 - Create: `core/Cargo.toml`, `core/src/lib.rs`, `core/src/error.rs`, `core/src/friendly.rs`
 - Move: `src/activity.rs`, `src/patch.rs`, `src/validate.rs`, `src/db.rs`, `src/services/*` →
   `core/src/…` (same relative names)
@@ -86,6 +87,7 @@ checkboxes are the task record.
 - Modify: `.claude/rules/architecture.md`, `.claude/rules/backend-patterns.md`
 
 **Interfaces:**
+
 - Produces, in `kammerz_core::error`:
 
 ```rust
@@ -119,12 +121,12 @@ pub trait DbOptionExt<T> { fn or_404_db(self, label: &str, id: i32) -> Result<T,
   its own `OptionExt::or_404`. It re-exports nothing from core; callers write `kammerz_core::…`.
 
 - [ ] **Step 1:** Create `core/Cargo.toml` (package `kammerz-core`, edition 2024, same license and
-  `rust-version`) with only the dependencies the moved files use: `entity`, `migration`,
-  `sea-orm`, `sqlx`, `serde`, `serde_json` if needed, `chrono`, `tracing`, `tokio`.
+      `rust-version`) with only the dependencies the moved files use: `entity`, `migration`,
+      `sea-orm`, `sqlx`, `serde`, `serde_json` if needed, `chrono`, `tracing`, `tokio`.
 - [ ] **Step 2:** `git mv` the files, add `DomainError` and `friendly.rs`, move the `friendly_*`
-  unit tests from `src/routes/mod.rs` into `core/src/friendly.rs` (matching on `DomainError`
-  variants), and fix imports until `cargo build --workspace` passes. Handler bodies change only in
-  their `use` lines.
+      unit tests from `src/routes/mod.rs` into `core/src/friendly.rs` (matching on `DomainError`
+      variants), and fix imports until `cargo build --workspace` passes. Handler bodies change only in
+      their `use` lines.
 - [ ] **Step 3:** Add a unit test in `src/error.rs`:
 
 ```rust
@@ -144,20 +146,22 @@ fi
 ```
 
 - [ ] **Step 5:** Run `just check`. Expected: PASS, with `git diff main -- tests/` showing only
-  `use` line changes.
+      `use` line changes.
 - [ ] **Step 6:** Update `architecture.md` (workspace layout, `core/` contents, `import_client`)
-  and `backend-patterns.md` (handlers call `kammerz_core`; `DomainError` → `AppError`; the
-  layering gate).
+      and `backend-patterns.md` (handlers call `kammerz_core`; `DomainError` → `AppError`; the
+      layering gate).
 - [ ] **Step 7:** Commit: `refactor: extract domain code into the kammerz-core crate`.
 
 ### Task 2: Push roll rules into core
 
 **Files:**
+
 - Create: `core/src/inputs/mod.rs`, `core/src/inputs/rolls.rs`
 - Modify: `core/src/services/roll_service.rs`, `src/routes/rolls.rs`
 - Test: `core/tests/rolls.rs`, `core/tests/common/mod.rs`
 
 **Interfaces:**
+
 - Produces `kammerz_core::inputs::{CreateRoll, UpdateRoll}`: the bodies of today's
   `CreateRollDto` and `UpdateRollDto`, unchanged field for field, still `Deserialize` with
   `double_option`. Both also derive `Default`.
@@ -170,9 +174,10 @@ impl RollService {
 }
 ```
 
-  They hold everything `routes::rolls::{create, update}` do today between the extractors and the
-  response: validation, the archive done-XOR-N/A rule, the transaction, the `RollLoaded` event,
-  and the `friendly_txn_err("roll", Op::Write, …)` mapping.
+They hold everything `routes::rolls::{create, update}` do today between the extractors and the
+response: validation, the archive done-XOR-N/A rule, the transaction, the `RollLoaded` event,
+and the `friendly_txn_err("roll", Op::Write, …)` mapping.
+
 - Produces `core/tests/common/mod.rs`: `pub async fn test_db() -> DatabaseConnection`
   (`kammerz_core::db::init("sqlite::memory:")`).
 
@@ -190,21 +195,23 @@ impl RollService {
 ```
 
 - [ ] **Step 2:** Run `cargo test -p kammerz-core --test rolls`. Expected: FAIL to compile
-  (`create_roll` not found).
+      (`create_roll` not found).
 - [ ] **Step 3:** Move the DTOs to `core/src/inputs/rolls.rs` and the handler logic to the two
-  functions. The handlers become `Json(data): Json<CreateRoll>` →
-  `RollService::create_roll(&db, data).await?`.
+      functions. The handlers become `Json(data): Json<CreateRoll>` →
+      `RollService::create_roll(&db, data).await?`.
 - [ ] **Step 4:** Run `cargo test --workspace`. Expected: PASS, `tests/rolls.rs` untouched.
 - [ ] **Step 5:** Commit: `refactor(rolls): move create and update rules into kammerz-core`.
 
 ### Task 3: Push shot rules into core
 
 **Files:**
+
 - Create: `core/src/inputs/shots.rs`
 - Modify: `core/src/services/shot_service.rs`, `src/routes/shots.rs`
 - Test: `core/tests/shots.rs`
 
 **Interfaces:**
+
 - Produces `kammerz_core::inputs::{CreateShot, UpdateShot}` (today's DTOs, plus `Default` on
   `UpdateShot`).
 - Produces:
@@ -232,18 +239,20 @@ impl ShotService {
 
 - [ ] **Step 2:** Run `cargo test -p kammerz-core --test shots`. Expected: FAIL to compile.
 - [ ] **Step 3:** Move the DTOs and the three handler bodies into core. Handlers become one call
-  each.
+      each.
 - [ ] **Step 4:** Run `cargo test --workspace`. Expected: PASS.
 - [ ] **Step 5:** Commit: `refactor(shots): move create, update and delete rules into kammerz-core`.
 
 ### Task 4: Push lab development rules into core
 
 **Files:**
+
 - Create: `core/src/inputs/lab_dev.rs`
 - Modify: `core/src/services/development_service.rs`, `src/routes/development.rs`
 - Test: `core/tests/lab_dev.rs`
 
 **Interfaces:**
+
 - Produces `kammerz_core::inputs::{CreateLabDev, UpdateLabDev}` (today's DTOs, plus `Default` on
   both).
 - Produces:
@@ -255,7 +264,7 @@ impl DevelopmentService {
 }
 ```
 
-  The self-development handlers and `delete_lab_dev` keep their logic in the route file.
+The self-development handlers and `delete_lab_dev` keep their logic in the route file.
 
 - [ ] **Step 1: Write failing tests** in `core/tests/lab_dev.rs`:
 
@@ -278,6 +287,7 @@ impl DevelopmentService {
 ### Task 5: Add the lab's expected-ready date
 
 **Files:**
+
 - Create: `migration/src/m20261221_000031_add_lab_dev_date_expected.rs`
 - Modify: `migration/src/lib.rs`, `entity/src/development_lab.rs`, `core/src/inputs/lab_dev.rs`,
   `core/src/services/development_service.rs` (`LabDevListItem` if it lists columns),
@@ -285,6 +295,7 @@ impl DevelopmentService {
 - Test: `core/tests/lab_dev.rs`, `tests/development.rs`
 
 **Interfaces:**
+
 - Produces `development_lab::Model.date_expected: Option<String>`, `CreateLabDev.date_expected:
   Option<String>`, `UpdateLabDev.date_expected: Option<Option<String>>` (double option), and the
   TypeScript field `date_expected: string | null`.
@@ -300,16 +311,16 @@ impl DevelopmentService {
 
 - [ ] **Step 2:** Run them. Expected: FAIL to compile (`date_expected` unknown).
 - [ ] **Step 3:** Write the migration as a nullable `ADD COLUMN`, guarded so a re-run is a no-op.
-  Use `m20260711_000026_add_negatives_pickup.rs` as the template, and read the table name from
-  `#[sea_orm(table_name = …)]` in the entity. Add the entity field, the input fields and
-  `validate_date_opt("date_expected", …)` in `add_lab_dev` and `edit_lab_dev`.
+      Use `m20260711_000026_add_negatives_pickup.rs` as the template, and read the table name from
+      `#[sea_orm(table_name = …)]` in the entity. Add the entity field, the input fields and
+      `validate_date_opt("date_expected", …)` in `add_lab_dev` and `edit_lab_dev`.
 - [ ] **Step 4:** Dispatch the `migration-checker` agent on the new migration and fix what it
-  finds.
+      finds.
 - [ ] **Step 5:** Frontend: add the type field; in the lab dialog add
-  `<Input type="date" class="h-[38px]">` labeled "Expected ready"; on the Development row show
-  "Expected {date}" while `date_received` is empty. Follow `UI_DESIGN.md`.
+      `<Input type="date" class="h-[38px]">` labeled "Expected ready"; on the Development row show
+      "Expected {date}" while `date_received` is empty. Follow `UI_DESIGN.md`.
 - [ ] **Step 6:** Run `just check`, then `just dev` and confirm in the browser that the date saves,
-  shows on the row, and disappears from the row once a received date is set.
+      shows on the row, and disappears from the row once a received date is set.
 - [ ] **Step 7:** Commit: `feat(development): record when the lab expects a roll to be ready`.
 
 ---
@@ -319,11 +330,13 @@ impl DevelopmentService {
 ### Task 6: Token, config and the `mcp-token` command
 
 **Files:**
+
 - Create: `src/auth/mcp_token.rs`
 - Modify: `src/auth/mod.rs`, `src/config.rs`, `src/main.rs`, `Cargo.toml`, `deploy/.env.example`
 - Test: unit tests in `src/auth/mcp_token.rs` and `src/config.rs`
 
 **Interfaces:**
+
 - Produces:
 
 ```rust
@@ -357,26 +370,29 @@ pub mcp_allowed_hosts: Option<String>, // KAMMERZ_MCP_ALLOWED_HOSTS, comma-separ
 // config: an_empty_mcp_token_hash_reads_as_unset
 ```
 
-  Config tests that set env vars follow the `std::sync::Once` rule in `tech-stack.md`; prefer
-  testing a pure `fn parse_mcp_token_hash(Option<String>) -> Result<Option<String>, String>`.
+Config tests that set env vars follow the `std::sync::Once` rule in `tech-stack.md`; prefer
+testing a pure `fn parse_mcp_token_hash(Option<String>) -> Result<Option<String>, String>`.
+
 - [ ] **Step 2:** Run `cargo test -p kammerz mcp_token`. Expected: FAIL to compile.
 - [ ] **Step 3:** Implement. Take random bytes from the OS RNG already in the dependency tree
-  (argon2's `password_hash::rand_core::OsRng`); add `base64` for the encoding.
+      (argon2's `password_hash::rand_core::OsRng`); add `base64` for the encoding.
 - [ ] **Step 4:** Add the subcommand beside `hash-password` in `main.rs`, and document both
-  variables in `deploy/.env.example`, including the single quotes the `$` characters need.
+      variables in `deploy/.env.example`, including the single quotes the `$` characters need.
 - [ ] **Step 5:** Run `cargo test -p kammerz` and `cargo run -- mcp-token`. Expected: tests pass;
-  the command prints two lines of the shapes above.
+      the command prints two lines of the shapes above.
 - [ ] **Step 6:** Commit: `feat(mcp): add the bearer token and its mcp-token command`.
 
 ### Task 7: The endpoint skeleton, mounted and authenticated
 
 **Files:**
+
 - Create: `src/mcp/mod.rs`, `src/mcp/auth.rs`, `src/mcp/handler/mod.rs`, `src/mcp/schemas.rs`,
   `src/mcp/view.rs`, `src/mcp/error.rs`
 - Modify: `Cargo.toml` (`rmcp`, `schemars`), `src/lib.rs`, `src/main.rs`
 - Test: `tests/mcp.rs`, `tests/common/mod.rs`
 
 **Interfaces:**
+
 - Produces:
 
 ```rust
@@ -433,22 +449,24 @@ const EXPECTED_TOOLS: &[&str] = &["server_info"];
 
 - [ ] **Step 2:** Run `cargo test -p kammerz --test mcp`. Expected: FAIL to compile.
 - [ ] **Step 3:** Add `rmcp` with features `server`, `macros`,
-  `transport-streamable-http-server`, `schemars`. Start from chorez's version. If it does not
-  build on Rust 1.85, try the newest release that does; only if none does, raise `rust-version`
-  and record the new floor in `.claude/rules/tech-stack.md`.
+      `transport-streamable-http-server`, `schemars`. Start from chorez's version. If it does not
+      build on Rust 1.85, try the newest release that does; only if none does, raise `rust-version`
+      and record the new floor in `.claude/rules/tech-stack.md`.
 - [ ] **Step 4:** Implement the modules from the chorez template. Verify the token with
-  `mcp_token::verify` on a blocking thread, the way the login handler runs argon2.
+      `mcp_token::verify` on a blocking thread, the way the login handler runs argon2.
 - [ ] **Step 5:** Run `cargo test -p kammerz --test mcp`. Expected: PASS.
 - [ ] **Step 6:** Commit: `feat(mcp): serve an authenticated MCP endpoint at /mcp`.
 
 ### Task 8: Display names, name resolution and the read tools
 
 **Files:**
+
 - Create: `core/src/display.rs`, `src/mcp/resolve.rs`, `src/mcp/handler/reads.rs`
 - Modify: `core/src/lib.rs`, `src/mcp/handler/mod.rs`, `src/mcp/schemas.rs`, `src/mcp/view.rs`
 - Test: unit tests in `core/src/display.rs` and `src/mcp/resolve.rs`, `tests/mcp.rs`
 
 **Interfaces:**
+
 - Produces, in `kammerz_core::display`, Rust ports of the frontend's
   `buildCameraLabels` (`frontend/src/lib/utils/disambiguate.ts`) and `lensDisplayName`
   (`frontend/src/lib/utils/lens.ts`), with the same outputs:
@@ -477,27 +495,28 @@ pub(crate) async fn film_stock(db: &DatabaseConnection, name: &str) -> Result<fi
 pub(crate) async fn lab(db: &DatabaseConnection, name: &str) -> Result<lab::Model, McpError>;
 ```
 
-  Each loads its list through the existing core service and builds labels with
-  `kammerz_core::display`. Sold cameras and lenses are still candidates.
+Each loads its list through the existing core service and builds labels with
+`kammerz_core::display`. Sold cameras and lenses are still candidates.
+
 - Produces, in `view.rs`: `RollSummary { roll: String, camera: Option<String>, film_stock:
   Option<String>, default_lens: Option<String>, badge: String, group_key: i32, done: bool,
   shot_count: i64, last_frame: Option<String>, loaded: Option<Day>, finished: Option<Day> }` with
   `RollSummary::from_details(&RollWithDetails, &Labels)`.
 - Tools (all read-only, added to `EXPECTED_TOOLS`):
 
-| Tool | Arguments | Returns |
-|------|-----------|---------|
-| `get_overview` | none | `today: Day`, and every roll with `done == false` as `RollSummary`, ordered by `group_key` then most recent |
-| `get_roll` | `roll: String` | `RollSummary`, its shots (frame, date as `Day`, time, aperture, shutter, lens labels, location, notes), and the lab or self development record with dates as `Day` |
-| `list_cameras` | none | label, format, mount, `sold: bool`, fixed lens label if any |
-| `list_lenses` | none | label, mount, `sold: bool` |
-| `list_film_stocks` | none | label, format, ISO |
-| `list_labs` | none | name, location |
-| `search` | `query: String` | `SearchService::search` results, with rolls as label + badge |
+| Tool               | Arguments       | Returns                                                                                                                                                            |
+| ------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `get_overview`     | none            | `today: Day`, and every roll with `done == false` as `RollSummary`, ordered by `group_key` then most recent                                                        |
+| `get_roll`         | `roll: String`  | `RollSummary`, its shots (frame, date as `Day`, time, aperture, shutter, lens labels, location, notes), and the lab or self development record with dates as `Day` |
+| `list_cameras`     | none            | label, format, mount, `sold: bool`, fixed lens label if any                                                                                                        |
+| `list_lenses`      | none            | label, mount, `sold: bool`                                                                                                                                         |
+| `list_film_stocks` | none            | label, format, ISO                                                                                                                                                 |
+| `list_labs`        | none            | name, location                                                                                                                                                     |
+| `search`           | `query: String` | `SearchService::search` results, with rolls as label + badge                                                                                                       |
 
 - [ ] **Step 1: Write failing unit tests.** In `core/src/display.rs`, port the cases in
-  `frontend/src/lib/utils/disambiguate.test.ts` and `lens.test.ts` one for one. In
-  `src/mcp/resolve.rs`:
+      `frontend/src/lib/utils/disambiguate.test.ts` and `lens.test.ts` one for one. In
+      `src/mcp/resolve.rs`:
 
 ```rust
 // pick_exact_label_wins_over_partial: ["Nikon F3", "Nikon F3 HP"], "nikon f3" → first
@@ -520,17 +539,19 @@ pub(crate) async fn lab(db: &DatabaseConnection, name: &str) -> Result<lab::Mode
 ```
 
 - [ ] **Step 5:** Implement the tools in `handler/reads.rs`. Run `cargo test -p kammerz --test mcp`.
-  Expected: PASS.
+      Expected: PASS.
 - [ ] **Step 6:** Commit: `feat(mcp): add name resolution and the read tools`.
 
 ### Task 9: `log_shot`
 
 **Files:**
+
 - Create: `core/src/inputs/log_shot.rs`, `src/mcp/handler/shots.rs`, `src/mcp/normalize.rs`
 - Modify: `core/src/services/shot_service.rs`, `core/src/patch.rs`, `src/mcp/schemas.rs`
 - Test: `core/tests/log_shot.rs`, `tests/mcp.rs`
 
 **Interfaces:**
+
 - Produces, in core:
 
 ```rust
@@ -608,12 +629,12 @@ pub struct LogShotArgs {
 }
 ```
 
-  Roll selection errors (tool-level, nothing written): both or neither of `roll`/`camera` →
-  `"Give roll or camera, not both."` / `"Give a roll or a camera."`; camera with no
-  shooting-phase roll → `"No roll in the shooting phase is loaded in {camera}."`; with several →
-  `"{camera} has more than one roll in the shooting phase: a, b. Say which."` A shooting-phase
-  roll is one with `group_key == 0`.
-  Reply: roll label, `frame`, `date: Day`, lens label, `badge`.
+Roll selection errors (tool-level, nothing written): both or neither of `roll`/`camera` →
+`"Give roll or camera, not both."` / `"Give a roll or a camera."`; camera with no
+shooting-phase roll → `"No roll in the shooting phase is loaded in {camera}."`; with several →
+`"{camera} has more than one roll in the shooting phase: a, b. Say which."` A shooting-phase
+roll is one with `group_key == 0`.
+Reply: roll label, `frame`, `date: Day`, lens label, `badge`.
 
 - [ ] **Step 1: Write failing core tests** in `core/tests/log_shot.rs`:
 
@@ -653,11 +674,13 @@ pub struct LogShotArgs {
 ### Task 10: Roll lifecycle tools
 
 **Files:**
+
 - Create: `src/mcp/handler/rolls.rs`
 - Modify: `core/src/services/roll_service.rs`, `src/mcp/schemas.rs`
 - Test: `core/tests/rolls.rs`, `tests/mcp.rs`
 
 **Interfaces:**
+
 - Produces, in core:
 
 ```rust
@@ -676,28 +699,29 @@ impl RollService {
 }
 ```
 
-  Refusal text: `"Roll {label} already has {field} {date}. Change it in the app."`, where
-  `{field}` is `finished`, `scan started`, `scanned`, `post-processing started`,
-  `post-processed` or `archived`. `Archived` on a roll with `archive_na` →
-  `"Roll {label} is marked as not being archived. Change that in the app."`
-  `archive_location` is written only with `Archived`, and only when the roll has none.
-  The write goes through `update_roll`.
+Refusal text: `"Roll {label} already has {field} {date}. Change it in the app."`, where
+`{field}` is `finished`, `scan started`, `scanned`, `post-processing started`,
+`post-processed` or `archived`. `Archived` on a roll with `archive_na` →
+`"Roll {label} is marked as not being archived. Change that in the app."`
+`archive_location` is written only with `Archived`, and only when the roll has none.
+The write goes through `update_roll`.
+
 - Tools (add all to `EXPECTED_TOOLS`); every reply carries the roll label, the `Day` written,
   whether it was already set, and the resulting `badge`:
 
-| Tool | Arguments |
-|------|-----------|
-| `load_roll` | `camera: String`, `film_stock: String`, `lens: Option<String>`, `date: Option<String>`, `label: Option<String>`, `frame_count: Option<i32>`, `notes: Option<String>` |
-| `finish_roll` | `roll: String`, `date: Option<String>` |
-| `record_scan` | `roll: String`, `event: Event`, `date: Option<String>` |
-| `record_post_processing` | `roll: String`, `event: Event`, `date: Option<String>` |
-| `archive_roll` | `roll: String`, `date: Option<String>`, `location: Option<String>` |
+| Tool                     | Arguments                                                                                                                                                            |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `load_roll`              | `camera: String`, `film_stock: String`, `lens: Option<String>`, `date: Option<String>`, `label: Option<String>`, `frame_count: Option<i32>`, `notes: Option<String>` |
+| `finish_roll`            | `roll: String`, `date: Option<String>`                                                                                                                               |
+| `record_scan`            | `roll: String`, `event: Event`, `date: Option<String>`                                                                                                               |
+| `record_post_processing` | `roll: String`, `event: Event`, `date: Option<String>`                                                                                                               |
+| `archive_roll`           | `roll: String`, `date: Option<String>`, `location: Option<String>`                                                                                                   |
 
-  `Event` is `#[serde(rename_all = "snake_case")] enum Event { Started, Completed }` and is
-  required. `load_roll` calls `create_roll` with the label from `RollService::suggest_id` when
-  none is given, and `frame_count` from the film stock's `exposure_count` when that is greater
-  than 1 and none is given. A fixed-lens camera ignores no input silently: naming another lens is
-  the Task 9 fixed-lens error.
+`Event` is `#[serde(rename_all = "snake_case")] enum Event { Started, Completed }` and is
+required. `load_roll` calls `create_roll` with the label from `RollService::suggest_id` when
+none is given, and `frame_count` from the film stock's `exposure_count` when that is greater
+than 1 and none is given. A fixed-lens camera ignores no input silently: naming another lens is
+the Task 9 fixed-lens error.
 
 - [ ] **Step 1: Write failing core tests** in `core/tests/rolls.rs`:
 
@@ -730,12 +754,14 @@ impl RollService {
 ### Task 11: Lab tools
 
 **Files:**
+
 - Create: `src/mcp/handler/lab.rs`
 - Modify: `core/src/services/development_service.rs`, `core/src/inputs/lab_dev.rs`,
   `src/mcp/schemas.rs`
 - Test: `core/tests/lab_dev.rs`, `tests/mcp.rs`
 
 **Interfaces:**
+
 - Produces, in core:
 
 ```rust
@@ -753,19 +779,20 @@ impl DevelopmentService {
 }
 ```
 
-  `drop_off` on a roll with a lab record → `"This roll already has a lab development record."`
-  It delegates to `add_lab_dev`. `record_return` with no lab record →
-  `"This roll has no lab development record. Record the drop-off first."`; a different
-  `date_received` already set → `"This roll was already received from the lab on {date}. Change it in the app."`;
-  `cost` and the pickup date follow the same set-once rule. It delegates to `edit_lab_dev`.
+`drop_off` on a roll with a lab record → `"This roll already has a lab development record."`
+It delegates to `add_lab_dev`. `record_return` with no lab record →
+`"This roll has no lab development record. Record the drop-off first."`; a different
+`date_received` already set → `"This roll was already received from the lab on {date}. Change it in the app."`;
+`cost` and the pickup date follow the same set-once rule. It delegates to `edit_lab_dev`.
+
 - Tools (add to `EXPECTED_TOOLS`):
 
-| Tool | Arguments |
-|------|-----------|
-| `drop_off_at_lab` | `roll: String`, `lab: String`, `date: Option<String>`, `expected_ready: Option<String>` |
+| Tool                | Arguments                                                                                          |
+| ------------------- | -------------------------------------------------------------------------------------------------- |
+| `drop_off_at_lab`   | `roll: String`, `lab: String`, `date: Option<String>`, `expected_ready: Option<String>`            |
 | `record_lab_return` | `roll: String`, `date: Option<String>`, `cost: Option<f64>`, `negatives_picked_up: Option<String>` |
 
-  Replies carry the roll label, lab name, each `Day` written, and the `badge`.
+Replies carry the roll label, lab name, each `Day` written, and the `badge`.
 
 - [ ] **Step 1: Write failing core tests:**
 
@@ -790,17 +817,20 @@ impl DevelopmentService {
 // record_lab_return_moves_the_badge_to_to_scan
 ```
 
-  Take the two badge strings from `core/src/activity.rs`'s tests if they differ from these.
+Take the two badge strings from `core/src/activity.rs`'s tests if they differ from these.
+
 - [ ] **Step 5:** Implement the tools. Run `cargo test -p kammerz --test mcp`. Expected: PASS.
 - [ ] **Step 6:** Commit: `feat(mcp): record lab drop-off and return`.
 
 ### Task 12: `update_shot`
 
 **Files:**
+
 - Modify: `src/mcp/handler/shots.rs`, `src/mcp/schemas.rs`
 - Test: `tests/mcp.rs`
 
 **Interfaces:**
+
 - Consumes `ShotService::update_shot`, `ShotService::list_for_roll`, `resolve::*`,
   `normalize::*`.
 - Tool `update_shot` (add to `EXPECTED_TOOLS`): `roll: String`, `frame: String` (the shot's
@@ -827,6 +857,7 @@ impl DevelopmentService {
 ### Task 13: Instructions, documentation and the release gate
 
 **Files:**
+
 - Modify: `src/mcp/handler/mod.rs` (`INSTRUCTIONS`), `.claude/rules/architecture.md`,
   `.claude/rules/backend-patterns.md`, `.claude/rules/commands.md`, `docs/adr/README.md`,
   `README.md`
@@ -836,29 +867,29 @@ impl DevelopmentService {
 - Test: `tests/mcp.rs`
 
 - [ ] **Step 1: Write a failing test** `instructions_name_every_tool`: each entry of
-  `EXPECTED_TOOLS` appears in the `instructions` string of the `initialize` result.
+      `EXPECTED_TOOLS` appears in the `instructions` string of the `initialize` result.
 - [ ] **Step 2:** Write `INSTRUCTIONS`. It must say: call `get_overview` before a write to find
-  the roll; never guess a roll, camera, lens or lab, and ask the owner when a tool lists
-  candidates; pass `counter_reading` as spoken and never subtract one; convert relative dates to
-  `YYYY-MM-DD` using `today` from `get_overview`; a refusal means nothing was written; read back
-  what a write reply says was recorded; deletes, date corrections, self-development and gear
-  changes happen in the app.
+      the roll; never guess a roll, camera, lens or lab, and ask the owner when a tool lists
+      candidates; pass `counter_reading` as spoken and never subtract one; convert relative dates to
+      `YYYY-MM-DD` using `today` from `get_overview`; a refusal means nothing was written; read back
+      what a write reply says was recorded; deletes, date corrections, self-development and gear
+      changes happen in the app.
 - [ ] **Step 3:** Run `cargo test -p kammerz --test mcp`. Expected: PASS.
 - [ ] **Step 4:** Write ADR-0014 (the endpoint, the env-configured single token and why `/mcp`
-  is absent without it, the three conditions that keep a web page from driving it, the core
-  crate boundary, alternatives from the spec's Approaches). Write
-  `docs/claude-desktop/README.md` with the `mcp-remote` config
-  (`bunx mcp-remote http://kammerz.local/mcp --header Authorization:${KAMMERZ_BEARER} --transport http-only --allow-http`),
-  the `KAMMERZ_MCP_ALLOWED_HOSTS=kammerz.local` note, a `curl` probe for 401/403, and a
-  first-conversation checklist built from the spec's two target sentences.
+      is absent without it, the three conditions that keep a web page from driving it, the core
+      crate boundary, alternatives from the spec's Approaches). Write
+      `docs/claude-desktop/README.md` with the `mcp-remote` config
+      (`bunx mcp-remote http://kammerz.local/mcp --header Authorization:${KAMMERZ_BEARER} --transport http-only --allow-http`),
+      the `KAMMERZ_MCP_ALLOWED_HOSTS=kammerz.local` note, a `curl` probe for 401/403, and a
+      first-conversation checklist built from the spec's two target sentences.
 - [ ] **Step 5:** Update the rule files: the `src/mcp/` layout, "a tool is arguments → a core call
-  → a view", the checklist for adding a tool (schema struct, `#[tool_router]` block,
-  `INSTRUCTIONS`, `EXPECTED_TOOLS`), the `mcp-token` command, and "tests send `Host: localhost`".
+      → a view", the checklist for adding a tool (schema struct, `#[tool_router]` block,
+      `INSTRUCTIONS`, `EXPECTED_TOOLS`), the `mcp-token` command, and "tests send `Host: localhost`".
 - [ ] **Step 6:** Run `just ci`. Expected: PASS.
 - [ ] **Step 7:** Verify against a real binary: build, run on an alternate port with a throwaway
-  DB and a generated token (`PORT=3199 DATABASE_URL=sqlite:/tmp/v.db?mode=rwc
+      DB and a generated token (`PORT=3199 DATABASE_URL=sqlite:/tmp/v.db?mode=rwc
   KAMMERZ_MCP_TOKEN_HASH=… target/release/kammerz`), then `curl` `tools/list` with and without
-  the header. Expected: the tool list, and a 401.
+      the header. Expected: the tool list, and a 401.
 - [ ] **Step 8:** Commit: `docs(mcp): add ADR-0014 and the Claude Desktop guide`.
 
 After PR D merges, the deploy needs two manual steps on the box that `just deploy` does not do:
