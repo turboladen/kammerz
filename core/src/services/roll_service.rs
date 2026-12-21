@@ -2,9 +2,13 @@ use sea_orm::*;
 use serde::Serialize;
 
 use crate::activity::{ActivitySignals, RollActivity, derive};
-use crate::patch::now_string;
+use crate::error::{DomainResult, OptionExt};
+use crate::friendly::{Op, friendly_txn_err};
+use crate::inputs::{CreateRoll, UpdateRoll};
+use crate::patch::{now_string, trim_opt};
 use crate::services::roll_event_service::RollEventService;
 use crate::services::shot_service::ShotService;
+use crate::validate::{require_nonempty, validate_date_opt, validate_non_negative_i32};
 use ::entity::roll::{self, Entity as Roll, PushPull};
 use ::entity::roll_event::RollEventType;
 use ::entity::{development_lab, development_self, shot};
@@ -339,5 +343,200 @@ impl RollService {
 
         let next = row.map(|r| r.max_suffix).unwrap_or(0) + 1;
         Ok(format!("{prefix}-{next}"))
+    }
+}
+
+impl RollService {
+    /// Creates a roll and records its `RollLoaded` event, returning the new id.
+    ///
+    /// Validates the roll id, dates and frame count. A recorded archive date
+    /// clears the archive N/A flag, since archiving is done or N/A, never both.
+    ///
+    /// # Errors
+    ///
+    /// `DomainError::Validation` for a bad field or a constraint violation.
+    pub async fn create_roll(db: &DatabaseConnection, data: CreateRoll) -> DomainResult<i32> {
+        validate_date_opt("date_loaded", &data.date_loaded)?;
+        validate_date_opt("date_finished", &data.date_finished)?;
+        validate_date_opt("scan_started", &data.scan_started)?;
+        validate_date_opt("date_scanned", &data.date_scanned)?;
+        validate_date_opt("post_processing_started", &data.post_processing_started)?;
+        validate_date_opt("date_post_processed", &data.date_post_processed)?;
+        validate_date_opt("date_archived", &data.date_archived)?;
+        let roll_id = require_nonempty("roll_id", &data.roll_id)?;
+        validate_non_negative_i32("frame_count", data.frame_count)?;
+
+        // Archiving is done XOR N/A (ADR-0013): a recorded archive date wins and
+        // clears the N/A flag.
+        let has_archive_date = data
+            .date_archived
+            .as_ref()
+            .is_some_and(|s| !s.trim().is_empty());
+        let archive_na = data.archive_na.unwrap_or(false) && !has_archive_date;
+
+        let now = now_string();
+        let model = roll::ActiveModel {
+            roll_id: Set(roll_id),
+            camera_id: Set(data.camera_id),
+            film_stock_id: Set(data.film_stock_id),
+            lens_id: Set(data.lens_id),
+            frame_count: Set(data.frame_count),
+            date_loaded: trim_opt(data.date_loaded),
+            date_finished: trim_opt(data.date_finished),
+            scan_started: trim_opt(data.scan_started),
+            date_scanned: trim_opt(data.date_scanned),
+            post_processing_started: trim_opt(data.post_processing_started),
+            date_post_processed: trim_opt(data.date_post_processed),
+            date_archived: trim_opt(data.date_archived),
+            archive_location: trim_opt(data.archive_location),
+            archive_na: Set(archive_na),
+            archive_na_reason: trim_opt(data.archive_na_reason),
+            push_pull: Set(data.push_pull),
+            notes: trim_opt(data.notes),
+            created_at: Set(now.clone()),
+            updated_at: Set(now),
+            ..Default::default()
+        };
+        let created_id = db
+            .transaction::<_, i32, DbErr>(|txn| {
+                Box::pin(async move {
+                    let result = RollService::create(txn, model).await?;
+                    RollEventService::record(
+                        txn,
+                        result.id,
+                        RollEventType::RollLoaded,
+                        None,
+                        None,
+                        "Roll loaded".to_string(),
+                    )
+                    .await?;
+                    Ok(result.id)
+                })
+            })
+            .await
+            .map_err(|e| friendly_txn_err("roll", Op::Write, e))?;
+        Ok(created_id)
+    }
+
+    /// Applies a partial update to the roll with `id`.
+    ///
+    /// Setting an archive date clears the archive N/A flag, and setting the
+    /// flag clears the date. When both are set, the date wins.
+    ///
+    /// # Errors
+    ///
+    /// `DomainError::NotFound` when no roll has `id`, and
+    /// `DomainError::Validation` for a bad field or a constraint violation.
+    pub async fn update_roll(
+        db: &DatabaseConnection,
+        id: i32,
+        data: UpdateRoll,
+    ) -> DomainResult<()> {
+        let existing = roll::Entity::find_by_id(id)
+            .one(db)
+            .await?
+            .or_not_found("Roll", id)?;
+
+        if let Some(v) = &data.date_loaded {
+            validate_date_opt("date_loaded", v)?;
+        }
+        if let Some(v) = &data.date_finished {
+            validate_date_opt("date_finished", v)?;
+        }
+        if let Some(v) = &data.scan_started {
+            validate_date_opt("scan_started", v)?;
+        }
+        if let Some(v) = &data.date_scanned {
+            validate_date_opt("date_scanned", v)?;
+        }
+        if let Some(v) = &data.post_processing_started {
+            validate_date_opt("post_processing_started", v)?;
+        }
+        if let Some(v) = &data.date_post_processed {
+            validate_date_opt("date_post_processed", v)?;
+        }
+        if let Some(v) = &data.date_archived {
+            validate_date_opt("date_archived", v)?;
+        }
+        if let Some(v) = data.frame_count {
+            validate_non_negative_i32("frame_count", v)?;
+        }
+
+        let now = now_string();
+        let mut model: roll::ActiveModel = existing.into();
+
+        if let Some(v) = data.roll_id {
+            model.roll_id = Set(require_nonempty("roll_id", &v)?);
+        }
+        if let Some(v) = data.camera_id {
+            model.camera_id = Set(v);
+        }
+        if let Some(v) = data.film_stock_id {
+            model.film_stock_id = Set(v);
+        }
+        if let Some(v) = data.lens_id {
+            model.lens_id = Set(v);
+        }
+        if let Some(v) = data.frame_count {
+            model.frame_count = Set(v);
+        }
+        if let Some(v) = data.date_loaded {
+            model.date_loaded = trim_opt(v);
+        }
+        if let Some(v) = data.date_finished {
+            model.date_finished = trim_opt(v);
+        }
+        if let Some(v) = data.scan_started {
+            model.scan_started = trim_opt(v);
+        }
+        if let Some(v) = data.date_scanned {
+            model.date_scanned = trim_opt(v);
+        }
+        if let Some(v) = data.post_processing_started {
+            model.post_processing_started = trim_opt(v);
+        }
+        if let Some(v) = data.date_post_processed {
+            model.date_post_processed = trim_opt(v);
+        }
+        if let Some(v) = data.date_archived {
+            model.date_archived = trim_opt(v);
+        }
+        if let Some(v) = data.archive_location {
+            model.archive_location = trim_opt(v);
+        }
+        if let Some(v) = data.archive_na {
+            model.archive_na = Set(v);
+        }
+        if let Some(v) = data.archive_na_reason {
+            model.archive_na_reason = trim_opt(v);
+        }
+        if let Some(v) = data.push_pull {
+            model.push_pull = Set(v);
+        }
+        if let Some(v) = data.notes {
+            model.notes = trim_opt(v);
+        }
+
+        // Archiving is done XOR N/A (ADR-0013): whichever this update sets wins and
+        // clears the other. A recorded archive date takes priority.
+        let sets_archive_date =
+            matches!(&model.date_archived, Set(Some(s)) if !s.trim().is_empty());
+        if sets_archive_date {
+            model.archive_na = Set(false);
+        } else if matches!(&model.archive_na, Set(true)) {
+            model.date_archived = Set(None);
+        }
+
+        model.updated_at = Set(now);
+
+        db.transaction::<_, (), DbErr>(|txn| {
+            Box::pin(async move {
+                RollService::update(txn, model).await?;
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|e| friendly_txn_err("roll", Op::Write, e))?;
+        Ok(())
     }
 }

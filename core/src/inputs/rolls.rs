@@ -1,0 +1,67 @@
+//! Input bodies for creating and updating a roll.
+
+use entity::roll::PushPull;
+use serde::Deserialize;
+
+use crate::patch::double_option;
+
+/// The fields accepted when creating a roll.
+#[derive(Debug, Default, Deserialize)]
+pub struct CreateRoll {
+    pub roll_id: String,
+    pub camera_id: Option<i32>,
+    pub film_stock_id: Option<i32>,
+    pub lens_id: Option<i32>,
+    pub frame_count: Option<i32>,
+    pub date_loaded: Option<String>,
+    pub date_finished: Option<String>,
+    pub scan_started: Option<String>,
+    pub date_scanned: Option<String>,
+    pub post_processing_started: Option<String>,
+    pub date_post_processed: Option<String>,
+    pub date_archived: Option<String>,
+    pub archive_location: Option<String>,
+    pub archive_na: Option<bool>,
+    pub archive_na_reason: Option<String>,
+    pub push_pull: Option<PushPull>,
+    pub notes: Option<String>,
+}
+
+/// A partial update to a roll. An absent field is left untouched; a nullable
+/// field given as `null` is cleared.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct UpdateRoll {
+    pub roll_id: Option<String>,
+    #[serde(deserialize_with = "double_option")]
+    pub camera_id: Option<Option<i32>>,
+    #[serde(deserialize_with = "double_option")]
+    pub film_stock_id: Option<Option<i32>>,
+    #[serde(deserialize_with = "double_option")]
+    pub lens_id: Option<Option<i32>>,
+    #[serde(deserialize_with = "double_option")]
+    pub frame_count: Option<Option<i32>>,
+    #[serde(deserialize_with = "double_option")]
+    pub date_loaded: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option")]
+    pub date_finished: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option")]
+    pub scan_started: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option")]
+    pub date_scanned: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option")]
+    pub post_processing_started: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option")]
+    pub date_post_processed: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option")]
+    pub date_archived: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option")]
+    pub archive_location: Option<Option<String>>,
+    pub archive_na: Option<bool>,
+    #[serde(deserialize_with = "double_option")]
+    pub archive_na_reason: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option")]
+    pub push_pull: Option<Option<PushPull>>,
+    #[serde(deserialize_with = "double_option")]
+    pub notes: Option<Option<String>>,
+}
