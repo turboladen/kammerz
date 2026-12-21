@@ -25,7 +25,7 @@ pub async fn open_app() -> axum::Router {
 /// on an in-memory database silently produces no output file, whereas a real
 /// deployment is always file-backed).
 pub async fn open_app_with_url(db_url: &str) -> axum::Router {
-    let db = kammerz::db::init(db_url).await.unwrap();
+    let db = kammerz_core::db::init(db_url).await.unwrap();
     let config = AppConfig {
         password_hash: None,
         ..AppConfig::default()
@@ -43,7 +43,7 @@ pub async fn open_app_with_url(db_url: &str) -> axum::Router {
 /// seed state the API no longer allows (e.g. legacy rows that predate newer
 /// invariants such as the lab/self dev mutual-exclusion guard).
 pub async fn open_app_with_db() -> (axum::Router, sea_orm::DatabaseConnection) {
-    let db = kammerz::db::init("sqlite::memory:").await.unwrap();
+    let db = kammerz_core::db::init("sqlite::memory:").await.unwrap();
     let config = AppConfig {
         password_hash: None,
         ..AppConfig::default()
@@ -65,7 +65,7 @@ pub async fn open_app_with_db() -> (axum::Router, sea_orm::DatabaseConnection) {
 /// consults the session when a password hash is set). `min_connections(1)` keeps
 /// the in-memory session DB alive for the life of the pool.
 pub async fn app_with_password(pw: &str) -> axum::Router {
-    let db = kammerz::db::init("sqlite::memory:").await.unwrap();
+    let db = kammerz_core::db::init("sqlite::memory:").await.unwrap();
     let config = AppConfig {
         password_hash: Some(kammerz::auth::password::hash_password(pw).unwrap()),
         ..AppConfig::default()

@@ -16,7 +16,7 @@
 //! `if let Some(inner) = data.cost { validate_non_negative_f64("cost", inner)? }`
 //! — mirroring how `validate_date_opt` accepts the inner `&Option<String>`.
 
-use crate::error::{AppError, AppResult};
+use crate::error::{DomainError, DomainResult};
 
 const YEAR_MIN: i32 = 1800;
 const YEAR_MAX: i32 = 2100;
@@ -26,10 +26,10 @@ const YEAR_MAX: i32 = 2100;
 /// 422 naming the field — a bare `trim()` would otherwise satisfy a `NOT NULL`
 /// column with `""`, and for `roll_id` an empty value collides on the UNIQUE
 /// index and surfaces a confusing duplicate error instead.
-pub fn require_nonempty(field: &str, value: &str) -> AppResult<String> {
+pub fn require_nonempty(field: &str, value: &str) -> DomainResult<String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
-        Err(AppError::UnprocessableEntity(format!(
+        Err(DomainError::Validation(format!(
             "{field}: must not be empty"
         )))
     } else {
@@ -39,9 +39,9 @@ pub fn require_nonempty(field: &str, value: &str) -> AppResult<String> {
 
 /// Reject a negative optional integer (costs, counts, dimensions). `None` is
 /// accepted (the column is nullable / the field was omitted).
-pub fn validate_non_negative_i32(field: &str, value: Option<i32>) -> AppResult<()> {
+pub fn validate_non_negative_i32(field: &str, value: Option<i32>) -> DomainResult<()> {
     match value {
-        Some(v) if v < 0 => Err(AppError::UnprocessableEntity(format!(
+        Some(v) if v < 0 => Err(DomainError::Validation(format!(
             "{field}: must be 0 or greater"
         ))),
         _ => Ok(()),
@@ -51,9 +51,9 @@ pub fn validate_non_negative_i32(field: &str, value: Option<i32>) -> AppResult<(
 /// Reject a negative, NaN, or infinite optional float (monetary costs). `None`
 /// is accepted. NaN/infinity can't be stored or aggregated meaningfully, so they
 /// are rejected alongside negatives.
-pub fn validate_non_negative_f64(field: &str, value: Option<f64>) -> AppResult<()> {
+pub fn validate_non_negative_f64(field: &str, value: Option<f64>) -> DomainResult<()> {
     match value {
-        Some(v) if !v.is_finite() || v < 0.0 => Err(AppError::UnprocessableEntity(format!(
+        Some(v) if !v.is_finite() || v < 0.0 => Err(DomainError::Validation(format!(
             "{field}: must be a finite number 0 or greater"
         ))),
         _ => Ok(()),
@@ -61,20 +61,20 @@ pub fn validate_non_negative_f64(field: &str, value: Option<f64>) -> AppResult<(
 }
 
 /// Validate an optional latitude: finite and within −90..=90 degrees. `None` ok.
-pub fn validate_lat(field: &str, value: Option<f64>) -> AppResult<()> {
+pub fn validate_lat(field: &str, value: Option<f64>) -> DomainResult<()> {
     validate_coord(field, value, 90.0)
 }
 
 /// Validate an optional longitude: finite and within −180..=180 degrees. `None` ok.
-pub fn validate_lon(field: &str, value: Option<f64>) -> AppResult<()> {
+pub fn validate_lon(field: &str, value: Option<f64>) -> DomainResult<()> {
     validate_coord(field, value, 180.0)
 }
 
 /// Shared coordinate check: `None` passes; `Some(v)` must be finite and within
 /// `±bound` (inclusive). Rejects NaN/infinity (the `!is_finite` arm).
-fn validate_coord(field: &str, value: Option<f64>, bound: f64) -> AppResult<()> {
+fn validate_coord(field: &str, value: Option<f64>, bound: f64) -> DomainResult<()> {
     match value {
-        Some(v) if !v.is_finite() || v < -bound || v > bound => Err(AppError::UnprocessableEntity(
+        Some(v) if !v.is_finite() || v < -bound || v > bound => Err(DomainError::Validation(
             format!("{field}: must be between {} and {bound}", -bound),
         )),
         _ => Ok(()),
@@ -86,7 +86,7 @@ fn validate_coord(field: &str, value: Option<f64>, bound: f64) -> AppResult<()> 
 ///
 /// `None` and empty/whitespace strings are accepted (the column is nullable).
 /// Anything non-empty must be a complete, real date in the accepted shapes.
-pub fn validate_date_opt(field: &str, value: &Option<String>) -> AppResult<()> {
+pub fn validate_date_opt(field: &str, value: &Option<String>) -> DomainResult<()> {
     let Some(raw) = value else { return Ok(()) };
     let v = raw.trim();
     if v.is_empty() {
@@ -95,15 +95,13 @@ pub fn validate_date_opt(field: &str, value: &Option<String>) -> AppResult<()> {
     if is_valid_date(v) {
         Ok(())
     } else {
-        Err(AppError::UnprocessableEntity(format!(
-            "{field}: use YYYY-MM-DD"
-        )))
+        Err(DomainError::Validation(format!("{field}: use YYYY-MM-DD")))
     }
 }
 
 /// Validate an optional canonical 24-hour `HH:MM` time. `None`/blank are accepted
 /// (the field is optional); a present value must be exactly `HH:MM` in range.
-pub fn validate_time(field: &str, value: &Option<String>) -> AppResult<()> {
+pub fn validate_time(field: &str, value: &Option<String>) -> DomainResult<()> {
     let Some(raw) = value else { return Ok(()) };
     let v = raw.trim();
     if v.is_empty() {
@@ -112,7 +110,7 @@ pub fn validate_time(field: &str, value: &Option<String>) -> AppResult<()> {
     if is_valid_time(v) {
         Ok(())
     } else {
-        Err(AppError::UnprocessableEntity(format!(
+        Err(DomainError::Validation(format!(
             "{field}: use 24-hour HH:MM"
         )))
     }
@@ -218,7 +216,7 @@ mod tests {
     fn time_error_message_names_the_field() {
         let e = validate_time("shot_time", &Some("nope".into())).unwrap_err();
         match e {
-            AppError::UnprocessableEntity(m) => assert!(m.contains("shot_time")),
+            DomainError::Validation(m) => assert!(m.contains("shot_time")),
             _ => panic!("expected UnprocessableEntity"),
         }
     }
@@ -275,7 +273,7 @@ mod tests {
     fn error_message_names_the_field() {
         let e = validate_date_opt("date_received", &Some("nope".into())).unwrap_err();
         match e {
-            AppError::UnprocessableEntity(m) => assert!(m.contains("date_received")),
+            DomainError::Validation(m) => assert!(m.contains("date_received")),
             _ => panic!("expected UnprocessableEntity"),
         }
     }
@@ -289,7 +287,7 @@ mod tests {
         // The error names the field so the user knows which input to fix.
         let e = require_nonempty("roll_id", " ").unwrap_err();
         match e {
-            AppError::UnprocessableEntity(m) => assert!(m.contains("roll_id")),
+            DomainError::Validation(m) => assert!(m.contains("roll_id")),
             _ => panic!("expected UnprocessableEntity"),
         }
     }

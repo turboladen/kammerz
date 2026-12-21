@@ -12,19 +12,20 @@ use serde::Deserialize;
 
 use crate::AppState;
 use crate::auth::middleware::RequireAuth;
-use crate::error::{AppResult, DbOptionExt, OptionExt};
+use crate::error::{AppResult, OptionExt};
 use crate::extract::{Json, Path};
-use crate::patch::{double_option, now_string, trim_opt};
-use crate::routes::{Op, friendly_txn_err};
-use crate::services::chemical_service::{ChemicalService, GroupedChemicals};
-use crate::services::development_service::{
+use entity::{dev_stage, development_lab, development_self};
+use kammerz_core::error::DbOptionExt;
+use kammerz_core::friendly::{Op, friendly_txn_err};
+use kammerz_core::patch::{double_option, now_string, trim_opt};
+use kammerz_core::services::chemical_service::{ChemicalService, GroupedChemicals};
+use kammerz_core::services::development_service::{
     DevelopmentService, LabDevListItem, SelfDevWithStages, StageInput,
 };
-use crate::services::roll_event_service::RollEventService;
-use crate::validate::{
+use kammerz_core::services::roll_event_service::RollEventService;
+use kammerz_core::validate::{
     require_nonempty, validate_date_opt, validate_non_negative_f64, validate_non_negative_i32,
 };
-use entity::{dev_stage, development_lab, development_self};
 
 // --- DTOs (moved verbatim from commands/development.rs) ---
 

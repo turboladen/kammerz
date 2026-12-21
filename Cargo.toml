@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "entity", "migration"]
+members = [".", "core", "entity", "migration"]
 
 [package]
 name = "kammerz"
@@ -15,6 +15,7 @@ strip = true
 
 [dependencies]
 entity = { path = "entity" }
+kammerz-core = { path = "core" }
 migration = { path = "migration" }
 
 argon2 = { version = "0.5", features = ["std"] }

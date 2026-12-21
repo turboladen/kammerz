@@ -7,7 +7,7 @@
 use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
-use kammerz::services::import_service::ImportService;
+use kammerz::import_client::ImportService;
 use serde_json::json;
 
 /// Bind an ephemeral port, serve the given router, and return its base URL.

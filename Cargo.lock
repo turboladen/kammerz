@@ -1208,6 +1208,7 @@ dependencies = [
  "entity",
  "http",
  "http-body-util",
+ "kammerz-core",
  "migration",
  "mime_guess",
  "reqwest",
@@ -1226,6 +1227,21 @@ dependencies = [
  "tower_governor",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "kammerz-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "entity",
+ "migration",
+ "sea-orm",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

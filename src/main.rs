@@ -17,7 +17,8 @@ use tracing_subscriber::EnvFilter;
 
 use kammerz::config::AppConfig;
 use kammerz::error::AppError;
-use kammerz::{AppState, db, routes};
+use kammerz::{AppState, routes};
+use kammerz_core::db;
 
 #[derive(Embed)]
 #[folder = "frontend/build"]

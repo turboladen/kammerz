@@ -5,7 +5,7 @@ use axum::{Json, Router};
 use crate::AppState;
 use crate::auth::middleware::RequireAuth;
 use crate::error::AppResult;
-use crate::services::stats_service::{CatalogStats, StatsService};
+use kammerz_core::services::stats_service::{CatalogStats, StatsService};
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/", get(get_stats))

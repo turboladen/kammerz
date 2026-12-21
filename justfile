@@ -180,6 +180,13 @@ ci-preflight:
 # Mirrors the `backend` CI job. clippy runs before test so lint failures
 # surface fast (-D warnings = every lint is a hard gate, like CI).
 ci-backend:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # kammerz-core is transport-free: only its direct dependencies are checked, so a
+    # transitive `http` pulled in by sqlx does not trip the gate.
+    if cargo tree -p kammerz-core --edges normal --depth 1 --prefix none | grep -Eq '^(axum|rmcp|reqwest|tower|tower-http|http) '; then
+        echo "kammerz-core must not depend on a web or MCP crate" >&2; exit 1
+    fi
     cargo build --workspace --locked
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo test --workspace --locked

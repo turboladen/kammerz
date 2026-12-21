@@ -7,16 +7,17 @@ use serde::Deserialize;
 
 use crate::AppState;
 use crate::auth::middleware::RequireAuth;
-use crate::error::{AppResult, DbOptionExt, OptionExt};
+use crate::error::{AppResult, OptionExt};
 use crate::extract::{Json, Path};
-use crate::patch::{double_option, now_string, trim, trim_opt};
-use crate::routes::{Op, friendly_txn_err};
-use crate::services::roll_event_service::RollEventService;
-use crate::services::shot_service::ShotService;
-use crate::validate::{
+use entity::shot;
+use kammerz_core::error::DbOptionExt;
+use kammerz_core::friendly::{Op, friendly_txn_err};
+use kammerz_core::patch::{double_option, now_string, trim, trim_opt};
+use kammerz_core::services::roll_event_service::RollEventService;
+use kammerz_core::services::shot_service::ShotService;
+use kammerz_core::validate::{
     require_nonempty, validate_date_opt, validate_lat, validate_lon, validate_time,
 };
-use entity::shot;
 
 // --- DTOs (moved verbatim from commands/shots.rs) ---
 
