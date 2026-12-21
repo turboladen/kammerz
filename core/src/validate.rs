@@ -10,7 +10,7 @@
 //! The remaining helpers cover required strings, non-negative numbers (costs,
 //! counts, dimensions — negatives are nonsensical and skew `/api/stats`), and
 //! GPS coordinates (hard geographic bounds). Every helper names its `field` in
-//! the 422 message so the user knows which input to fix. The numeric/coordinate
+//! the validation message so the user knows which input to fix. The numeric/coordinate
 //! helpers take an `Option<T>` and pass `None` through (no value to check), so
 //! an update handler validates a `double_option` field by peeling one layer —
 //! `if let Some(inner) = data.cost { validate_non_negative_f64("cost", inner)? }`
@@ -23,7 +23,7 @@ const YEAR_MAX: i32 = 2100;
 
 /// Validate a required string from a create/update DTO, returning the trimmed
 /// value for the caller to `Set()`. Whitespace-only input is rejected with a
-/// 422 naming the field — a bare `trim()` would otherwise satisfy a `NOT NULL`
+/// validation error naming the field — a bare `trim()` would otherwise satisfy a `NOT NULL`
 /// column with `""`, and for `roll_id` an empty value collides on the UNIQUE
 /// index and surfaces a confusing duplicate error instead.
 pub fn require_nonempty(field: &str, value: &str) -> DomainResult<String> {
@@ -82,7 +82,7 @@ fn validate_coord(field: &str, value: Option<f64>, bound: f64) -> DomainResult<(
 }
 
 /// Validate an optional date string from a create/update DTO. `field` names the
-/// column (e.g. `"date_loaded"`) so the 422 message points the user at it.
+/// column (e.g. `"date_loaded"`) so the validation message points the user at it.
 ///
 /// `None` and empty/whitespace strings are accepted (the column is nullable).
 /// Anything non-empty must be a complete, real date in the accepted shapes.
@@ -217,7 +217,7 @@ mod tests {
         let e = validate_time("shot_time", &Some("nope".into())).unwrap_err();
         match e {
             DomainError::Validation(m) => assert!(m.contains("shot_time")),
-            _ => panic!("expected UnprocessableEntity"),
+            _ => panic!("expected Validation"),
         }
     }
 
@@ -274,7 +274,7 @@ mod tests {
         let e = validate_date_opt("date_received", &Some("nope".into())).unwrap_err();
         match e {
             DomainError::Validation(m) => assert!(m.contains("date_received")),
-            _ => panic!("expected UnprocessableEntity"),
+            _ => panic!("expected Validation"),
         }
     }
 
@@ -288,7 +288,7 @@ mod tests {
         let e = require_nonempty("roll_id", " ").unwrap_err();
         match e {
             DomainError::Validation(m) => assert!(m.contains("roll_id")),
-            _ => panic!("expected UnprocessableEntity"),
+            _ => panic!("expected Validation"),
         }
     }
 

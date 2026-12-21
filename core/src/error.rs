@@ -38,9 +38,7 @@ impl<T> OptionExt<T> for Option<T> {
 }
 
 /// `or_not_found` for use inside a transaction closure, whose error channel is
-/// typed to `DbErr`. Produces `DbErr::RecordNotFound` with the same message
-/// format so [`crate::friendly::friendly_txn_err`] can classify it as
-/// `NotFound` instead of a friendly validation error.
+/// typed to `DbErr`. Yields `DbErr::RecordNotFound` with the same message format.
 pub trait DbOptionExt<T> {
     fn or_404_db(self, label: &str, id: i32) -> Result<T, sea_orm::DbErr>;
 }

@@ -2,10 +2,11 @@ use sea_orm::{DbErr, TransactionError};
 
 use crate::error::DomainError;
 
-/// The operation that produced a DB error, used to word a FOREIGN KEY violation
-/// correctly. The same constraint ("FOREIGN KEY constraint failed") fires both
-/// when a create/update references a missing/stale id and when a delete is
-/// blocked by referencing rows — but those need opposite messages (kammerz-956).
+/// The operation that produced a DB error. It selects the wording of a FOREIGN KEY
+/// violation, which reads differently for a write than for a delete.
+// The same constraint ("FOREIGN KEY constraint failed") fires both when a
+// create/update references a missing id and when a delete is blocked by
+// referencing rows, and those need opposite messages (kammerz-956).
 #[derive(Clone, Copy)]
 pub enum Op {
     /// An insert or update — a FK violation means the referenced row is gone.
@@ -14,17 +15,15 @@ pub enum Op {
     Delete,
 }
 
-/// Map a DB error to a user-friendly message. Recognizes common SQLite constraint
-/// errors and produces actionable text; for an unrecognized error it returns a
-/// generic message and logs the raw text server-side (never echoing it to the
-/// client — kammerz-vlyu.3). Accepts DbErr, TransactionError<DbErr>, or any
-/// Display type.
+/// Maps a DB error to a user-facing message for a create, update or link.
 ///
-/// This is the create/update/link helper — FK violations are worded as a missing
-/// reference. Delete handlers route through [`friendly_delete_err`] /
-/// [`friendly_txn_err`] with [`Op::Delete`] for the "still referenced" wording.
+/// Recognizes UNIQUE, FOREIGN KEY and NOT NULL violations. Any other error yields
+/// a generic message, and the raw text is only logged. A FOREIGN KEY violation is
+/// worded as a missing reference; deletes use [`friendly_delete_err`] or
+/// [`friendly_txn_err`] with [`Op::Delete`] instead. Accepts a `DbErr`, a
+/// `TransactionError<DbErr>`, or any `Display` type.
 ///
-/// The `context` should be a noun phrase (e.g. "roll", "camera", "film stock").
+/// `context` is a noun phrase such as "roll", "camera" or "film stock".
 pub fn friendly_err(context: &str, e: impl std::fmt::Display) -> String {
     friendly_err_op(context, Op::Write, e)
 }
@@ -78,26 +77,26 @@ fn friendly_err_op(context: &str, op: Op, e: impl std::fmt::Display) -> String {
 
     // Unrecognized DB error: don't echo the raw SQLite/SeaORM text (it leaks
     // table and column names) to the client. Log it server-side for diagnosis
-    // and return a generic message, mirroring how `AppError::Internal` separates
-    // the client-facing message from the logged cause (kammerz-vlyu.3).
+    // and return a generic message so the client-facing text and the logged cause
+    // stay separate (kammerz-vlyu.3).
     tracing::error!("unclassified DB error saving {context}: {raw}");
     format!("Could not save {context}.")
 }
 
-/// Classify a transaction error into the right HTTP status. A not-found lookup
-/// inside the closure — `DbErr::RecordNotFound`, produced by
-/// [`crate::error::DbOptionExt::or_404_db`] — becomes a 404; a `DbErr::Custom`
-/// (an already-friendly business-rule rejection raised inside the closure, e.g.
-/// the lab/self dev mutual-exclusion guard) passes through verbatim as a 422;
-/// every other error stays a friendly 422. The transactional handlers — creates
-/// (lab/self dev), updates (roll, lab/self dev), and deletes (shots, lab/self
-/// dev) — use this; a double-delete or a TOCTOU-deleted update target returns
-/// NOT_FOUND, matching the non-transactional handlers' `or_404`. `op` selects the
-/// FK wording (see [`Op`]): a transactional create/update passes [`Op::Write`], a
-/// delete passes [`Op::Delete`]. The inner
-/// messages are taken directly (not via `Display`) to avoid SeaORM's
-/// "RecordNotFound Error: " / "Custom Error: " prefixes.
+/// Classifies the error of a failed transaction.
+///
+/// Returns `NotFound` for a `DbErr::RecordNotFound` raised inside the closure,
+/// and `Validation` for everything else. A `DbErr::Custom` raised inside the
+/// closure is an already-friendly rule rejection and passes through verbatim as
+/// the `Validation` message. Other errors go through [`friendly_err`]'s wording,
+/// with `op` selecting the FOREIGN KEY phrasing: pass [`Op::Write`] for a create
+/// or update and [`Op::Delete`] for a delete.
 pub fn friendly_txn_err(context: &str, op: Op, e: TransactionError<DbErr>) -> DomainError {
+    // The inner messages are taken directly, not through `Display`, to avoid
+    // SeaORM's "RecordNotFound Error: " and "Custom Error: " prefixes. Mapping
+    // `RecordNotFound` to `NotFound` makes a double delete, or an update whose
+    // target vanished between the pre-transaction fetch and the write, report
+    // "not found" like the non-transactional paths do (kammerz-vlyu.3).
     match e {
         TransactionError::Transaction(DbErr::RecordNotFound(m)) => DomainError::NotFound(m),
         TransactionError::Transaction(DbErr::Custom(m)) => DomainError::Validation(m),
@@ -105,19 +104,18 @@ pub fn friendly_txn_err(context: &str, op: Op, e: TransactionError<DbErr>) -> Do
     }
 }
 
-/// Classify a non-transactional delete error. The `delete` services signal an
-/// already-deleted id by returning `DbErr::RecordNotFound` (when
-/// `rows_affected == 0`); map that to a 404 so a stale-tab / double-tap delete
-/// surfaces "already deleted" instead of a no-op 204, matching the transactional
-/// delete handlers via [`friendly_txn_err`]. Every other `DbErr` (e.g. an FK
-/// constraint) stays a friendly 422. The message is taken directly to avoid
-/// SeaORM's "RecordNotFound Error: " prefix.
+/// Classifies the error of a non-transactional delete.
 ///
-/// Delete-only by design: the FK wording is hardcoded to [`Op::Delete`] ("still
-/// referenced by other records"). A create/update handler must NOT reuse this —
-/// route writes through [`friendly_err`] (Op::Write) so an FK violation reads as
-/// a missing reference, not a delete the user never performed (kammerz-956).
+/// Returns `NotFound` for a `DbErr::RecordNotFound` and `Validation` for every
+/// other error, worded for a delete (a FOREIGN KEY violation reads "still
+/// referenced by other records"). Do not use it for a create or update; use
+/// [`friendly_err`] there.
 pub fn friendly_delete_err(context: &str, e: DbErr) -> DomainError {
+    // Delete services return `RecordNotFound` when no row was affected, so a
+    // stale-tab or double delete reports "already deleted" instead of silently
+    // succeeding. The message is taken directly to avoid SeaORM's
+    // "RecordNotFound Error: " prefix. Reusing this on a write would word an FK
+    // violation as a delete the user never performed (kammerz-956).
     match e {
         DbErr::RecordNotFound(m) => DomainError::NotFound(m),
         other => DomainError::Validation(friendly_err_op(context, Op::Delete, other)),
@@ -150,7 +148,7 @@ mod tests {
     fn delete_fk_violation_keeps_referenced_wording() {
         let err = friendly_delete_err("film stock", fk_db_err());
         let DomainError::Validation(msg) = err else {
-            panic!("FK violation on delete should be a 422, got: {err:?}");
+            panic!("FK violation on delete should be Validation, got: {err:?}");
         };
         assert_eq!(
             msg,
@@ -166,7 +164,7 @@ mod tests {
             TransactionError::Transaction(fk_db_err()),
         );
         let DomainError::Validation(write_msg) = write else {
-            panic!("expected 422");
+            panic!("expected Validation");
         };
         assert_eq!(
             write_msg,
@@ -179,7 +177,7 @@ mod tests {
             TransactionError::Transaction(fk_db_err()),
         );
         let DomainError::Validation(delete_msg) = delete else {
-            panic!("expected 422");
+            panic!("expected Validation");
         };
         assert_eq!(
             delete_msg,
@@ -191,7 +189,7 @@ mod tests {
     // between the pre-txn `or_404` fetch and the in-txn `.update()` surfaces as
     // `DbErr::RecordNotFound` inside the closure. Routing it through
     // `friendly_txn_err(_, Op::Write, _)` must classify that as a 404 — matching the
-    // non-transactional handlers' `or_404` — not a 422 with raw text. This is the
+    // non-transactional handlers' `or_404` — not a Validation error with raw text. This is the
     // only place the TOCTOU path can be exercised (an integration test can't win the
     // delete race; the pre-txn fetch fires first).
     #[test]
