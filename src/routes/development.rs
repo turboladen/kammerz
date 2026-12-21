@@ -5,8 +5,8 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, PaginatorTrait,
-    QueryFilter, Set, TransactionTrait,
+    ColumnTrait, DatabaseConnection, DbErr, EntityTrait, PaginatorTrait, QueryFilter, Set,
+    TransactionTrait,
 };
 use serde::Deserialize;
 
@@ -17,45 +17,16 @@ use crate::extract::{Json, Path};
 use entity::{dev_stage, development_lab, development_self};
 use kammerz_core::error::DbOptionExt;
 use kammerz_core::friendly::{Op, friendly_txn_err};
+use kammerz_core::inputs::{CreateLabDev, UpdateLabDev};
 use kammerz_core::patch::{double_option, now_string, trim_opt};
 use kammerz_core::services::chemical_service::{ChemicalService, GroupedChemicals};
 use kammerz_core::services::development_service::{
     DevelopmentService, LabDevListItem, SelfDevWithStages, StageInput,
 };
 use kammerz_core::services::roll_event_service::RollEventService;
-use kammerz_core::validate::{
-    require_nonempty, validate_date_opt, validate_non_negative_f64, validate_non_negative_i32,
-};
+use kammerz_core::validate::{require_nonempty, validate_date_opt, validate_non_negative_i32};
 
 // --- DTOs (moved verbatim from commands/development.rs) ---
-
-#[derive(Debug, Deserialize)]
-pub struct CreateLabDevDto {
-    pub roll_id: i32,
-    pub lab_id: Option<i32>,
-    pub date_dropped_off: Option<String>,
-    pub date_received: Option<String>,
-    pub cost: Option<f64>,
-    pub notes: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct UpdateLabDevDto {
-    #[serde(deserialize_with = "double_option")]
-    pub lab_id: Option<Option<i32>>,
-    #[serde(deserialize_with = "double_option")]
-    pub date_dropped_off: Option<Option<String>>,
-    #[serde(deserialize_with = "double_option")]
-    pub date_received: Option<Option<String>>,
-    #[serde(deserialize_with = "double_option")]
-    pub cost: Option<Option<f64>>,
-    #[serde(deserialize_with = "double_option")]
-    pub notes: Option<Option<String>>,
-    #[serde(deserialize_with = "double_option")]
-    pub date_negatives_picked_up: Option<Option<String>>,
-    pub negatives_not_collecting: Option<bool>,
-}
 
 #[derive(Debug, Deserialize)]
 pub struct CreateSelfDevDto {
@@ -193,164 +164,21 @@ async fn get_lab_dev_for_roll(
 async fn create_lab_dev(
     _: RequireAuth,
     State(db): State<DatabaseConnection>,
-    Json(data): Json<CreateLabDevDto>,
+    Json(data): Json<CreateLabDev>,
 ) -> AppResult<(StatusCode, Json<i32>)> {
-    validate_date_opt("date_dropped_off", &data.date_dropped_off)?;
-    validate_date_opt("date_received", &data.date_received)?;
-    validate_non_negative_f64("cost", data.cost)?;
-
-    let now = now_string();
-
-    let result_id = db
-        .transaction::<_, i32, DbErr>(|txn| {
-            Box::pin(async move {
-                // Lab and self dev are mutually exclusive (core lifecycle
-                // invariant). The UI hides the "+ Lab" button once a self dev
-                // exists, but a stale tab on another device (or a raw API call)
-                // can still POST — enforce inside the transaction so the check
-                // and insert are atomic. DbErr::Custom carries the friendly
-                // message through friendly_txn_err verbatim as a 422.
-                let has_self_dev = development_self::Entity::find()
-                    .filter(development_self::Column::RollId.eq(data.roll_id))
-                    .count(txn)
-                    .await?
-                    > 0;
-                if has_self_dev {
-                    return Err(DbErr::Custom(
-                        "This roll already has a self development record — delete it first."
-                            .to_string(),
-                    ));
-                }
-
-                let model = development_lab::ActiveModel {
-                    roll_id: Set(data.roll_id),
-                    lab_id: Set(data.lab_id),
-                    date_dropped_off: trim_opt(data.date_dropped_off),
-                    date_received: trim_opt(data.date_received),
-                    cost: Set(data.cost),
-                    notes: trim_opt(data.notes),
-                    created_at: Set(now.clone()),
-                    updated_at: Set(now),
-                    ..Default::default()
-                };
-                let result = model.insert(txn).await?;
-
-                // The Development activity now derives from this record's dates
-                // (ADR-0013) — no stored status to advance or adopt.
-                RollEventService::record(
-                    txn,
-                    data.roll_id,
-                    entity::roll_event::RollEventType::LabDevAdded,
-                    Some(entity::roll_event::RefKind::LabDev),
-                    Some(result.id),
-                    "Lab development added".to_string(),
-                )
-                .await?;
-
-                Ok(result.id)
-            })
-        })
-        .await
-        .map_err(|e| friendly_txn_err("lab development", Op::Write, e))?;
-
-    Ok((StatusCode::CREATED, Json(result_id)))
+    Ok((
+        StatusCode::CREATED,
+        Json(DevelopmentService::add_lab_dev(&db, data).await?),
+    ))
 }
 
 async fn update_lab_dev(
     _: RequireAuth,
     State(db): State<DatabaseConnection>,
     Path(id): Path<i32>,
-    Json(data): Json<UpdateLabDevDto>,
+    Json(data): Json<UpdateLabDev>,
 ) -> AppResult<StatusCode> {
-    let existing = DevelopmentService::get_lab_dev_by_id(&db, id)
-        .await?
-        .or_404("Lab development", id)?;
-
-    if let Some(v) = &data.date_dropped_off {
-        validate_date_opt("date_dropped_off", v)?;
-    }
-    if let Some(v) = &data.date_received {
-        validate_date_opt("date_received", v)?;
-    }
-    if let Some(v) = data.cost {
-        validate_non_negative_f64("cost", v)?;
-    }
-    if let Some(v) = &data.date_negatives_picked_up {
-        validate_date_opt("date_negatives_picked_up", v)?;
-    }
-
-    let now = now_string();
-
-    // Which specialized negatives action (if any) this edit performs — captured
-    // before `existing` is consumed. Pickup takes priority over waive over a
-    // plain edit for the journal entry.
-    let picking_up = matches!(&data.date_negatives_picked_up, Some(Some(s)) if !s.trim().is_empty())
-        && existing.date_negatives_picked_up.is_none();
-    let waiving = data.negatives_not_collecting == Some(true) && !existing.negatives_not_collecting;
-
-    db.transaction::<_, (), DbErr>(|txn| {
-        Box::pin(async move {
-            let mut model: development_lab::ActiveModel = existing.into();
-
-            if let Some(v) = data.lab_id {
-                model.lab_id = Set(v);
-            }
-            if let Some(v) = data.date_dropped_off {
-                model.date_dropped_off = trim_opt(v);
-            }
-            if let Some(v) = data.date_received {
-                model.date_received = trim_opt(v);
-            }
-            if let Some(v) = data.cost {
-                model.cost = Set(v);
-            }
-            if let Some(v) = data.notes {
-                model.notes = trim_opt(v);
-            }
-            if let Some(v) = data.date_negatives_picked_up {
-                model.date_negatives_picked_up = trim_opt(v);
-            }
-            if let Some(v) = data.negatives_not_collecting {
-                model.negatives_not_collecting = Set(v);
-            }
-            model.updated_at = Set(now);
-
-            let result = DevelopmentService::update_lab_dev(txn, model).await?;
-
-            // The Development/Scanning activities derive from this record's dates
-            // (ADR-0013) — no stored status to reconcile.
-            let (event_type, summary) = if picking_up {
-                (
-                    entity::roll_event::RollEventType::NegativesPickedUp,
-                    "Negatives picked up".to_string(),
-                )
-            } else if waiving {
-                (
-                    entity::roll_event::RollEventType::NegativesWaived,
-                    "Negatives marked not for collection".to_string(),
-                )
-            } else {
-                (
-                    entity::roll_event::RollEventType::LabDevEdited,
-                    "Lab development edited".to_string(),
-                )
-            };
-            RollEventService::record(
-                txn,
-                result.roll_id,
-                event_type,
-                Some(entity::roll_event::RefKind::LabDev),
-                Some(id),
-                summary,
-            )
-            .await?;
-
-            Ok(())
-        })
-    })
-    .await
-    .map_err(|e| friendly_txn_err("lab development", Op::Write, e))?;
-
+    DevelopmentService::edit_lab_dev(&db, id, data).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

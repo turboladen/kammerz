@@ -7,6 +7,13 @@ use ::entity::development_self::{self, Entity as DevelopmentSelf};
 use ::entity::film_stock::FilmStockType;
 
 use crate::activity::{ActivitySignals, derive};
+use crate::error::{DomainResult, OptionExt};
+use crate::friendly::{Op, friendly_txn_err};
+use crate::inputs::{CreateLabDev, UpdateLabDev};
+use crate::patch::{now_string, trim_opt};
+use crate::services::roll_event_service::RollEventService;
+use crate::validate::{validate_date_opt, validate_non_negative_f64};
+use ::entity::roll_event::{RefKind, RollEventType};
 
 /// The server-derived activity summary (`badge`, `group_key`) for a dev-list row
 /// (ADR-0013), so the developments UI renders the same phase Badge as every other
@@ -239,6 +246,170 @@ impl DevelopmentService {
         model: development_lab::ActiveModel,
     ) -> Result<development_lab::Model, DbErr> {
         model.update(db).await
+    }
+
+    /// Records a lab development for a roll and a `LabDevAdded` event, returning
+    /// the new record id.
+    ///
+    /// # Errors
+    ///
+    /// `DomainError::Validation` for a bad date or cost, an unknown roll or lab,
+    /// a constraint violation, or a roll that already has a self development.
+    /// `DomainError::Database` for any other failure.
+    pub async fn add_lab_dev(db: &DatabaseConnection, input: CreateLabDev) -> DomainResult<i32> {
+        validate_date_opt("date_dropped_off", &input.date_dropped_off)?;
+        validate_date_opt("date_received", &input.date_received)?;
+        validate_non_negative_f64("cost", input.cost)?;
+
+        let now = now_string();
+        let id = db
+            .transaction::<_, i32, DbErr>(|txn| {
+                Box::pin(async move {
+                    // Lab and self development are mutually exclusive. The check
+                    // runs inside the transaction so it and the insert are atomic;
+                    // DbErr::Custom carries the message through friendly_txn_err
+                    // as a validation error.
+                    let has_self_dev = DevelopmentSelf::find()
+                        .filter(development_self::Column::RollId.eq(input.roll_id))
+                        .count(txn)
+                        .await?
+                        > 0;
+                    if has_self_dev {
+                        return Err(DbErr::Custom(
+                            "This roll already has a self development record — delete it first."
+                                .to_string(),
+                        ));
+                    }
+
+                    let model = development_lab::ActiveModel {
+                        roll_id: Set(input.roll_id),
+                        lab_id: Set(input.lab_id),
+                        date_dropped_off: trim_opt(input.date_dropped_off),
+                        date_received: trim_opt(input.date_received),
+                        cost: Set(input.cost),
+                        notes: trim_opt(input.notes),
+                        created_at: Set(now.clone()),
+                        updated_at: Set(now),
+                        ..Default::default()
+                    };
+                    let result = model.insert(txn).await?;
+
+                    // The Development activity derives from this record's dates,
+                    // so there is no stored status to advance.
+                    RollEventService::record(
+                        txn,
+                        input.roll_id,
+                        RollEventType::LabDevAdded,
+                        Some(RefKind::LabDev),
+                        Some(result.id),
+                        "Lab development added".to_string(),
+                    )
+                    .await?;
+
+                    Ok(result.id)
+                })
+            })
+            .await
+            .map_err(|e| friendly_txn_err("lab development", Op::Write, e))?;
+        Ok(id)
+    }
+
+    /// Applies a partial update to the lab development with `id` and records an
+    /// event on its roll: `NegativesPickedUp` for a first pickup date,
+    /// `NegativesWaived` for a first not-collecting flag, otherwise `LabDevEdited`.
+    ///
+    /// # Errors
+    ///
+    /// `DomainError::NotFound` when no lab development has `id`.
+    /// `DomainError::Validation` for a bad date or cost, an unknown lab, or a
+    /// constraint violation. `DomainError::Database` for any other failure.
+    pub async fn edit_lab_dev(
+        db: &DatabaseConnection,
+        id: i32,
+        input: UpdateLabDev,
+    ) -> DomainResult<()> {
+        let existing = Self::get_lab_dev_by_id(db, id)
+            .await?
+            .or_not_found("Lab development", id)?;
+
+        if let Some(v) = &input.date_dropped_off {
+            validate_date_opt("date_dropped_off", v)?;
+        }
+        if let Some(v) = &input.date_received {
+            validate_date_opt("date_received", v)?;
+        }
+        if let Some(v) = input.cost {
+            validate_non_negative_f64("cost", v)?;
+        }
+        if let Some(v) = &input.date_negatives_picked_up {
+            validate_date_opt("date_negatives_picked_up", v)?;
+        }
+
+        let now = now_string();
+
+        // The specialized negatives action this edit performs, captured before
+        // `existing` is consumed. Pickup outranks waiving, which outranks a
+        // plain edit, for the journal entry.
+        let picking_up = matches!(&input.date_negatives_picked_up, Some(Some(s)) if !s.trim().is_empty())
+            && existing.date_negatives_picked_up.is_none();
+        let waiving =
+            input.negatives_not_collecting == Some(true) && !existing.negatives_not_collecting;
+
+        db.transaction::<_, (), DbErr>(|txn| {
+            Box::pin(async move {
+                let mut model: development_lab::ActiveModel = existing.into();
+
+                if let Some(v) = input.lab_id {
+                    model.lab_id = Set(v);
+                }
+                if let Some(v) = input.date_dropped_off {
+                    model.date_dropped_off = trim_opt(v);
+                }
+                if let Some(v) = input.date_received {
+                    model.date_received = trim_opt(v);
+                }
+                if let Some(v) = input.cost {
+                    model.cost = Set(v);
+                }
+                if let Some(v) = input.notes {
+                    model.notes = trim_opt(v);
+                }
+                if let Some(v) = input.date_negatives_picked_up {
+                    model.date_negatives_picked_up = trim_opt(v);
+                }
+                if let Some(v) = input.negatives_not_collecting {
+                    model.negatives_not_collecting = Set(v);
+                }
+                model.updated_at = Set(now);
+
+                let result = DevelopmentService::update_lab_dev(txn, model).await?;
+
+                let (event_type, summary) = if picking_up {
+                    (RollEventType::NegativesPickedUp, "Negatives picked up")
+                } else if waiving {
+                    (
+                        RollEventType::NegativesWaived,
+                        "Negatives marked not for collection",
+                    )
+                } else {
+                    (RollEventType::LabDevEdited, "Lab development edited")
+                };
+                RollEventService::record(
+                    txn,
+                    result.roll_id,
+                    event_type,
+                    Some(RefKind::LabDev),
+                    Some(id),
+                    summary.to_string(),
+                )
+                .await?;
+
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|e| friendly_txn_err("lab development", Op::Write, e))?;
+        Ok(())
     }
 
     /// List every lab-development with its joined roll, film stock, camera, and
