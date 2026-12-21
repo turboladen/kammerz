@@ -127,6 +127,7 @@ pub struct LabDevListItem {
     pub lab_name: Option<String>,
     pub date_dropped_off: Option<String>,
     pub date_received: Option<String>,
+    pub date_expected: Option<String>,
     pub cost: Option<f64>,
     pub notes: Option<String>,
     pub dev_date: Option<String>,
@@ -155,6 +156,7 @@ const LIST_LAB_DEVS_SQL: &str = "\
         l.name AS lab_name, \
         dl.date_dropped_off, \
         dl.date_received, \
+        dl.date_expected, \
         dl.cost, \
         dl.notes, \
         COALESCE(dl.date_received, dl.date_dropped_off, dl.created_at) AS dev_date, \
@@ -259,6 +261,7 @@ impl DevelopmentService {
     pub async fn add_lab_dev(db: &DatabaseConnection, input: CreateLabDev) -> DomainResult<i32> {
         validate_date_opt("date_dropped_off", &input.date_dropped_off)?;
         validate_date_opt("date_received", &input.date_received)?;
+        validate_date_opt("date_expected", &input.date_expected)?;
         validate_non_negative_f64("cost", input.cost)?;
 
         let now = now_string();
@@ -286,6 +289,7 @@ impl DevelopmentService {
                         lab_id: Set(input.lab_id),
                         date_dropped_off: trim_opt(input.date_dropped_off),
                         date_received: trim_opt(input.date_received),
+                        date_expected: trim_opt(input.date_expected),
                         cost: Set(input.cost),
                         notes: trim_opt(input.notes),
                         created_at: Set(now.clone()),
@@ -338,6 +342,9 @@ impl DevelopmentService {
         if let Some(v) = &input.date_received {
             validate_date_opt("date_received", v)?;
         }
+        if let Some(v) = &input.date_expected {
+            validate_date_opt("date_expected", v)?;
+        }
         if let Some(v) = input.cost {
             validate_non_negative_f64("cost", v)?;
         }
@@ -367,6 +374,9 @@ impl DevelopmentService {
                 }
                 if let Some(v) = input.date_received {
                     model.date_received = trim_opt(v);
+                }
+                if let Some(v) = input.date_expected {
+                    model.date_expected = trim_opt(v);
                 }
                 if let Some(v) = input.cost {
                     model.cost = Set(v);

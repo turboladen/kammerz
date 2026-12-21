@@ -277,6 +277,7 @@ export interface DevelopmentLab {
 	lab_id: number | null;
 	date_dropped_off: string | null;
 	date_received: string | null;
+	date_expected: string | null;
 	cost: number | null;
 	notes: string | null;
 	date_negatives_picked_up: string | null;
@@ -393,6 +394,7 @@ export interface LabDevListItem {
 	lab_name: string | null;
 	date_dropped_off: string | null;
 	date_received: string | null;
+	date_expected: string | null;
 	cost: number | null;
 	notes: string | null;
 	dev_date: string | null;

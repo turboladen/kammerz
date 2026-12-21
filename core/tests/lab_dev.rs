@@ -128,3 +128,74 @@ async fn edit_lab_dev_first_pickup_records_negatives_picked_up_event() {
         "{events:?}"
     );
 }
+
+#[tokio::test]
+async fn add_lab_dev_stores_the_expected_date() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db).await;
+    let input = CreateLabDev {
+        date_expected: Some("2026-12-28".to_string()),
+        ..new_lab_dev(roll)
+    };
+    let id = DevelopmentService::add_lab_dev(&db, input).await.unwrap();
+
+    let stored = DevelopmentService::get_lab_dev_by_id(&db, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.date_expected.as_deref(), Some("2026-12-28"));
+
+    // Clearing with an explicit null removes it.
+    let update = UpdateLabDev {
+        date_expected: Some(None),
+        ..Default::default()
+    };
+    DevelopmentService::edit_lab_dev(&db, id, update)
+        .await
+        .unwrap();
+    let stored = DevelopmentService::get_lab_dev_by_id(&db, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.date_expected, None);
+}
+
+#[tokio::test]
+async fn add_lab_dev_rejects_a_bad_expected_date() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db).await;
+    let input = CreateLabDev {
+        date_expected: Some("next week".to_string()),
+        ..new_lab_dev(roll)
+    };
+    let err = DevelopmentService::add_lab_dev(&db, input)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, DomainError::Validation(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn expected_date_does_not_change_the_phase() {
+    let db = common::test_db().await;
+    let plain = new_roll(&db).await;
+    let other = RollService::create_roll(
+        &db,
+        CreateRoll {
+            roll_id: "R2".to_string(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    DevelopmentService::add_lab_dev(&db, new_lab_dev(plain))
+        .await
+        .unwrap();
+    let input = CreateLabDev {
+        date_expected: Some("2026-12-28".to_string()),
+        ..new_lab_dev(other)
+    };
+    DevelopmentService::add_lab_dev(&db, input).await.unwrap();
+
+    assert_eq!(group_key(&db, plain).await, 1);
+    assert_eq!(group_key(&db, other).await, 1);
+}

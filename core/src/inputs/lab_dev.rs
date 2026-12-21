@@ -11,6 +11,7 @@ pub struct CreateLabDev {
     pub lab_id: Option<i32>,
     pub date_dropped_off: Option<String>,
     pub date_received: Option<String>,
+    pub date_expected: Option<String>,
     pub cost: Option<f64>,
     pub notes: Option<String>,
 }
@@ -26,6 +27,8 @@ pub struct UpdateLabDev {
     pub date_dropped_off: Option<Option<String>>,
     #[serde(deserialize_with = "double_option")]
     pub date_received: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option")]
+    pub date_expected: Option<Option<String>>,
     #[serde(deserialize_with = "double_option")]
     pub cost: Option<Option<f64>>,
     #[serde(deserialize_with = "double_option")]
