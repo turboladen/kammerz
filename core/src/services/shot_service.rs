@@ -50,10 +50,10 @@ impl ShotService {
                     };
                     let result = ShotService::create(txn, model).await?;
 
-                    if let Some(lens_ids) = input.lens_ids {
-                        if !lens_ids.is_empty() {
-                            ShotService::set_lenses_for_shot(txn, result.id, lens_ids).await?;
-                        }
+                    if let Some(lens_ids) = input.lens_ids
+                        && !lens_ids.is_empty()
+                    {
+                        ShotService::set_lenses_for_shot(txn, result.id, lens_ids).await?;
                     }
 
                     // The Shooting activity derives from shot presence (ADR-0013),

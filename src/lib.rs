@@ -4,6 +4,7 @@ pub mod config;
 pub mod error;
 pub mod extract;
 pub mod import_client;
+pub mod mcp;
 pub mod panic;
 pub mod routes;
 pub mod spa;

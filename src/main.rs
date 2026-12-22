@@ -201,6 +201,9 @@ async fn main() {
 
     // Capture the bind address before `config` moves into AppState below.
     let bind_addr = config.bind_addr;
+    // The MCP endpoint is mounted after the layers below, so it keeps its own
+    // copy of the config.
+    let mcp_config = config.clone();
 
     let state = AppState {
         db: db.clone(),
@@ -239,6 +242,11 @@ async fn main() {
                 .on_response(DefaultOnResponse::new().level(Level::INFO)),
         )
         .layer(kammerz::compression::compression_layer());
+    // This call must stay last, after every layer: `/mcp` then sits outside the
+    // session layer, so it never reads or sets a cookie, and it authenticates
+    // with its own bearer token. Its nested route takes precedence over the SPA
+    // fallback above.
+    let app = kammerz::mcp::mount(app, &db, &mcp_config);
 
     let port: u16 = std::env::var("PORT")
         .ok()

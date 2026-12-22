@@ -127,3 +127,105 @@ pub async fn json_body<T: DeserializeOwned>(response: Response) -> T {
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     serde_json::from_slice(&bytes).unwrap()
 }
+
+/// The bearer token the MCP tests present.
+pub const TEST_MCP_TOKEN: &str = "kammerz-test-mcp-token";
+
+// argon2 is slow on purpose, so the test token is hashed once per test binary.
+static TEST_MCP_TOKEN_HASH: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| kammerz::auth::mcp_token::hash(TEST_MCP_TOKEN).unwrap());
+
+/// The argon2 hash of [`TEST_MCP_TOKEN`].
+pub fn test_mcp_token_hash() -> String {
+    TEST_MCP_TOKEN_HASH.clone()
+}
+
+/// The MCP router nested at `/mcp`, guarded by `token`, over a fresh in-memory
+/// DB. Also returns the DB so a test can seed rows.
+pub async fn mcp_app(token: &str) -> (axum::Router, sea_orm::DatabaseConnection) {
+    mcp_app_with_hosts(token, None).await
+}
+
+/// Like [`mcp_app`], also accepting the comma-separated `extra_hosts`.
+pub async fn mcp_app_with_hosts(
+    token: &str,
+    extra_hosts: Option<&str>,
+) -> (axum::Router, sea_orm::DatabaseConnection) {
+    let db = kammerz_core::db::init("sqlite::memory:").await.unwrap();
+    let hash = if token == TEST_MCP_TOKEN {
+        test_mcp_token_hash()
+    } else {
+        kammerz::auth::mcp_token::hash(token).unwrap()
+    };
+    let router =
+        axum::Router::new().nest("/mcp", kammerz::mcp::router(db.clone(), hash, extra_hosts));
+    (router, db)
+}
+
+// Sends a `tools/call` and returns whether the tool reported an error, and the
+// text of its first content block.
+async fn mcp_call_raw(
+    app: &axum::Router,
+    token: &str,
+    tool: &str,
+    args: serde_json::Value,
+) -> (bool, String) {
+    use tower::ServiceExt;
+
+    let body = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": tool, "arguments": args }
+    });
+    let request = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header("host", "localhost")
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    assert!(status.is_success(), "{tool}: HTTP {status}: {text}");
+    let response: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{tool}: {e}: {text}"));
+    let result = &response["result"];
+    assert!(result.is_object(), "{tool}: no result in {response}");
+    (
+        result["isError"].as_bool().unwrap_or(false),
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+    )
+}
+
+/// Calls an MCP tool that must succeed and returns its answer parsed as JSON.
+pub async fn mcp_call(
+    app: &axum::Router,
+    token: &str,
+    tool: &str,
+    args: serde_json::Value,
+) -> serde_json::Value {
+    let (is_error, text) = mcp_call_raw(app, token, tool, args).await;
+    assert!(!is_error, "{tool} reported an error: {text}");
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{tool}: {e}: {text}"))
+}
+
+/// Calls an MCP tool that must refuse and returns the message it reported.
+pub async fn mcp_call_err(
+    app: &axum::Router,
+    token: &str,
+    tool: &str,
+    args: serde_json::Value,
+) -> String {
+    let (is_error, text) = mcp_call_raw(app, token, tool, args).await;
+    assert!(
+        is_error,
+        "{tool} succeeded where a refusal was expected: {text}"
+    );
+    text
+}

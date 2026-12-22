@@ -300,10 +300,10 @@ impl RollService {
                     };
                     let shot_result = shot_model.insert(txn).await?;
 
-                    if let Some(lens_ids) = entry.lens_ids {
-                        if !lens_ids.is_empty() {
-                            ShotService::set_lenses_for_shot(txn, shot_result.id, lens_ids).await?;
-                        }
+                    if let Some(lens_ids) = entry.lens_ids
+                        && !lens_ids.is_empty()
+                    {
+                        ShotService::set_lenses_for_shot(txn, shot_result.id, lens_ids).await?;
                     }
                 }
 
