@@ -644,10 +644,10 @@ impl RollService {
         }
         validate_date_opt("date", &Some(date.to_string()))?;
 
-        // The read, the comparison and the write are not wrapped in a
-        // transaction. That is sound because the pool holds a single connection
-        // and the catalog has one writer, so no other write can land between
-        // the check and the update.
+        // The read, the comparison and the write are separate statements, not
+        // one transaction. This relies on the catalog having a single writer in
+        // practice; a concurrent write between the check and the update would
+        // not be detected.
         let row = roll::Entity::find_by_id(roll_id)
             .one(db)
             .await?

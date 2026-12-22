@@ -86,6 +86,42 @@ fn bearer(token: &str) -> String {
     format!("Bearer {token}")
 }
 
+const READ_TOOLS: &[&str] = &[
+    "get_overview",
+    "get_roll",
+    "list_cameras",
+    "list_film_stocks",
+    "list_labs",
+    "list_lenses",
+    "search",
+    "server_info",
+];
+
+#[tokio::test]
+async fn tool_annotations_mark_only_update_shot_destructive() {
+    let (app, _db) = mcp_app(TEST_MCP_TOKEN).await;
+    let sent = send(
+        &app,
+        "/mcp",
+        "localhost",
+        Some(&bearer(TEST_MCP_TOKEN)),
+        tools_list(),
+    )
+    .await;
+    let response: Value = serde_json::from_str(&sent.body).unwrap();
+    let tools = response["result"]["tools"].as_array().unwrap();
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let hints = &tool["annotations"];
+        if READ_TOOLS.contains(&name) {
+            assert_eq!(hints["readOnlyHint"], true, "{name}");
+        } else {
+            assert_ne!(hints["readOnlyHint"], true, "{name}");
+            assert_eq!(hints["destructiveHint"], name == "update_shot", "{name}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn tools_list_matches_expected_tools() {
     let (app, _db) = mcp_app(TEST_MCP_TOKEN).await;
@@ -743,6 +779,21 @@ async fn log_shot_takes_a_lens_by_label_and_stores_time_location_and_notes() {
 
 // --- update_shot ---
 
+async fn new_lens(db: &DatabaseConnection, brand: &str, model: &str) -> i32 {
+    entity::lens::ActiveModel {
+        brand: Set(brand.into()),
+        model: Set(Some(model.into())),
+        lens_mount_id: Set(mount_id(db).await),
+        created_at: Set("2026-01-01".into()),
+        updated_at: Set("2026-01-01".into()),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap()
+    .id
+}
+
 async fn logged_shot(db: &DatabaseConnection, roll: i32, frame: &str) -> i32 {
     ShotService::create_shot(
         db,
@@ -770,6 +821,10 @@ async fn update_shot_changes_only_the_given_fields() {
     let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
     let roll = new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
     let id = logged_shot(&db, roll, "12").await;
+    let lens = new_lens(&db, "Nikkor", "50mm f/1.8").await;
+    ShotService::set_lenses_for_shot(&db, id, vec![lens])
+        .await
+        .unwrap();
 
     let reply = mcp_call(
         &app,
@@ -787,7 +842,7 @@ async fn update_shot_changes_only_the_given_fields() {
     assert_eq!(reply["time"], "10:00");
     assert_eq!(reply["location"], "Harbor");
     assert_eq!(reply["notes"], "Backlit");
-    assert_eq!(reply["lens"], Value::Null);
+    assert!(reply["lens"].as_str().unwrap().contains("50mm"), "{reply}");
     assert_eq!(reply["changed"], json!(["aperture", "shutter_speed"]));
 
     let shot = ShotService::get_by_id(&db, id).await.unwrap().unwrap();
@@ -798,6 +853,52 @@ async fn update_shot_changes_only_the_given_fields() {
     assert_eq!(shot.time.as_deref(), Some("10:00"));
     assert_eq!(shot.location.as_deref(), Some("Harbor"));
     assert_eq!(shot.notes.as_deref(), Some("Backlit"));
+    assert_eq!(
+        ShotService::get_lenses_for_shot(&db, id).await.unwrap(),
+        vec![lens]
+    );
+}
+
+#[tokio::test]
+async fn update_shot_replaces_the_lens() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+    let id = logged_shot(&db, roll, "3").await;
+    let old = new_lens(&db, "Nikkor", "50mm f/1.8").await;
+    let new = new_lens(&db, "Zeta", "Unique 85").await;
+    ShotService::set_lenses_for_shot(&db, id, vec![old])
+        .await
+        .unwrap();
+    let lenses = mcp_call(&app, TEST_MCP_TOKEN, "list_lenses", json!({})).await;
+    let label = lenses
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["label"].as_str().unwrap().contains("Unique 85"))
+        .unwrap()["label"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "update_shot",
+        json!({ "roll": "A-1", "frame": "3", "lens": label }),
+    )
+    .await;
+    assert_eq!(reply["lens"], label.as_str());
+    assert!(
+        reply["changed"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("lens"))
+    );
+    assert_eq!(
+        ShotService::get_lenses_for_shot(&db, id).await.unwrap(),
+        vec![new]
+    );
 }
 
 #[tokio::test]

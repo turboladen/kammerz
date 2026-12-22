@@ -434,9 +434,10 @@ impl ShotService {
         }
         let roll = Self::roll(db, input.roll_id).await?;
 
-        // The checks and the insert are not wrapped in a transaction. That is
-        // sound because the pool holds a single connection and the catalog has
-        // one writer, so no other write can land between a check and the insert.
+        // The checks and the write are separate statements, not one
+        // transaction. This relies on the catalog having a single writer in
+        // practice; a concurrent write between the checks and the write would
+        // not be detected.
         let expected = Self::suggest_next_frame(db, roll.id).await?;
         let frame = match input.counter_reading {
             Some(reading) => (reading - 1).to_string(),

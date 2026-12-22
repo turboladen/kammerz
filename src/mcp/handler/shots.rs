@@ -47,8 +47,8 @@ impl KammerzMcp {
                        stored value, each one left out stays as it is, and no field can be \
                        cleared. `new_frame` renumbers the shot. A fixed-lens camera refuses a \
                        different lens. Aperture and shutter speed are stored bare, so `f/8` and \
-                       `1/250s` become `8` and `1/250`.",
-        annotations(read_only_hint = false, destructive_hint = false)
+                       `1/250s` become `8` and `1/250`. It replaces the stored values of the fields given.",
+        annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn update_shot(
         &self,
