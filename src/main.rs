@@ -56,6 +56,23 @@ async fn main() {
         return;
     }
 
+    // Generate the MCP bearer token and the hash to put in .env. Takes no
+    // arguments and reads nothing from stdin.
+    if args.get(1).map(|s| s.as_str()) == Some("mcp-token") {
+        if args.len() > 2 {
+            eprintln!("usage: kammerz mcp-token");
+            std::process::exit(2);
+        }
+        let token = kammerz::auth::mcp_token::generate();
+        let hash = kammerz::auth::mcp_token::hash(&token).expect("failed to hash token");
+        println!("{token}");
+        println!("KAMMERZ_MCP_TOKEN_HASH='{hash}'");
+        println!(
+            "This token is shown once. Put the second line in .env and keep the token for the Claude Desktop config."
+        );
+        return;
+    }
+
     // Default to INFO so failed-login warnings and per-request access logs appear
     // out of the box. `fmt::init()` would use `EnvFilter::from_default_env()`, which
     // falls back to ERROR when RUST_LOG is unset (the shipped default — .env.example
