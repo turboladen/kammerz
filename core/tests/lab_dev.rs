@@ -315,7 +315,7 @@ async fn drop_off_on_a_roll_with_a_self_dev_is_refused() {
         .unwrap_err();
     assert_eq!(
         message(err),
-        "This roll already has a self development record — delete it first."
+        "This roll already has a self development record. Change that in the app."
     );
     assert!(
         DevelopmentService::get_lab_dev_for_roll(&db, roll)
@@ -347,7 +347,7 @@ async fn drop_off_with_a_bad_expected_date_writes_nothing() {
 
 fn lab_return(date: &str) -> LabReturn {
     LabReturn {
-        date_received: date.to_string(),
+        date_received: Some(date.to_string()),
         ..Default::default()
     }
 }
@@ -682,4 +682,73 @@ async fn drop_off_on_a_roll_that_is_not_finished_succeeds() {
         .unwrap();
 
     assert!(lab_record(&db, roll).await.date_dropped_off.is_some());
+}
+
+#[tokio::test]
+async fn record_return_without_a_date_keeps_the_stored_one_and_writes_a_pickup() {
+    let db = common::test_db().await;
+    let roll = dropped_off_roll(&db).await;
+    DevelopmentService::record_return(&db, roll, lab_return("2026-12-01"))
+        .await
+        .unwrap();
+
+    let outcome = DevelopmentService::record_return(
+        &db,
+        roll,
+        LabReturn {
+            date_negatives_picked_up: Some("2026-12-05".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(outcome, SetOutcome::Written);
+    let after = lab_record(&db, roll).await;
+    assert_eq!(after.date_received.as_deref(), Some("2026-12-01"));
+    assert_eq!(
+        after.date_negatives_picked_up.as_deref(),
+        Some("2026-12-05")
+    );
+}
+
+#[tokio::test]
+async fn record_return_without_a_date_keeps_the_stored_one_and_writes_a_first_cost() {
+    let db = common::test_db().await;
+    let roll = dropped_off_roll(&db).await;
+    DevelopmentService::record_return(&db, roll, lab_return("2026-12-01"))
+        .await
+        .unwrap();
+
+    let outcome = DevelopmentService::record_return(
+        &db,
+        roll,
+        LabReturn {
+            cost: Some(14.5),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(outcome, SetOutcome::Written);
+    let after = lab_record(&db, roll).await;
+    assert_eq!(after.date_received.as_deref(), Some("2026-12-01"));
+    assert_eq!(after.cost, Some(14.5));
+}
+
+#[tokio::test]
+async fn record_return_without_a_date_on_an_unreceived_record_records_today() {
+    let db = common::test_db().await;
+    let roll = dropped_off_roll(&db).await;
+
+    let outcome = DevelopmentService::record_return(&db, roll, LabReturn::default())
+        .await
+        .unwrap();
+
+    assert_eq!(outcome, SetOutcome::Written);
+    assert_eq!(
+        lab_record(&db, roll).await.date_received,
+        Some(kammerz_core::patch::today_string())
+    );
 }

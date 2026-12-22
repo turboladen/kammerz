@@ -26,9 +26,9 @@ impl KammerzMcp {
                        shows after the shot as `counter_reading`, exactly as the owner said it: \
                        the tool subtracts one itself. Name the roll by its label, or name the \
                        camera when exactly one roll in the shooting phase is loaded in it. A \
-                       frame that is already logged, or that skips ahead of the next expected \
-                       frame, is refused and nothing is logged; set `confirm_gap` only after the \
-                       owner agrees to the gap. Without a lens the tool uses the camera's fixed \
+                       frame that is already logged, or that is not the next expected frame \
+                       (ahead or behind it), is refused and nothing is logged; set \
+                       `confirm_gap` only after the owner confirms which frame is right. Without a lens the tool uses the camera's fixed \
                        lens, else the roll's last-used lens, else the roll's or camera's \
                        default. Without a date it uses today. Aperture and shutter speed are \
                        stored bare, so `f/2.8` and `1/125s` become `2.8` and `1/125`.",
@@ -44,10 +44,10 @@ impl KammerzMcp {
         description = "Correct a shot that is already logged, for example when the owner says \
                        frame 12 was actually f/8. Name the roll by its label and the shot by its \
                        current `frame`. Give only the fields that change: each one replaces the \
-                       stored value, each one left out stays as it is, and no field can be \
-                       cleared. `new_frame` renumbers the shot. A fixed-lens camera refuses a \
+                       stored value, each one left out stays as it is, and no field can \
+                       be cleared. `new_frame` renumbers the shot. A fixed-lens camera refuses a \
                        different lens. Aperture and shutter speed are stored bare, so `f/8` and \
-                       `1/250s` become `8` and `1/250`. It replaces the stored values of the fields given.",
+                       `1/250s` become `8` and `1/250`.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn update_shot(
@@ -181,6 +181,9 @@ async fn update_shot(db: &DatabaseConnection, args: UpdateShotArgs) -> DomainRes
         .await?
         .first()
         .and_then(|id| labels.lens(*id));
+    let badge = RollService::get_with_details(db, roll.id)
+        .await?
+        .map(|r| r.activity().badge);
     Ok(json!({
         "roll": roll.roll_id,
         "frame": shot.frame_number,
@@ -192,5 +195,6 @@ async fn update_shot(db: &DatabaseConnection, args: UpdateShotArgs) -> DomainRes
         "location": shot.location,
         "notes": shot.notes,
         "changed": changed,
+        "badge": badge,
     }))
 }

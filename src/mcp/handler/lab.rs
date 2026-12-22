@@ -37,7 +37,8 @@ impl KammerzMcp {
     #[tool(
         name = "record_lab_return",
         description = "Record that the lab returned a roll, with the cost and the date the \
-                       negatives were picked up if known. Without a date it uses today. The \
+                       negatives were picked up if known. Leave the date out to keep the \
+                       recorded return date, or to record today when none is recorded yet. The \
                        roll must already have been dropped off. A date, cost or pickup date \
                        that differs from one already recorded is refused and nothing changes; \
                        the same values again are reported as already set.",
@@ -81,13 +82,12 @@ async fn drop_off(db: &DatabaseConnection, args: DropOffArgs) -> DomainResult<Va
 
 async fn record_return(db: &DatabaseConnection, args: LabReturnArgs) -> DomainResult<Value> {
     let roll = resolve::roll_by_label(db, &args.roll).await?;
-    let date = args.date.unwrap_or_else(today_string);
 
     let outcome = DevelopmentService::record_return(
         db,
         roll.id,
         LabReturn {
-            date_received: date,
+            date_received: args.date,
             cost: args.cost,
             date_negatives_picked_up: args.negatives_picked_up,
         },

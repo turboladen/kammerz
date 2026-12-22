@@ -61,7 +61,7 @@ Three conditions together prevent that:
    refused with 403.
 
 The token check answers 401 before the `Host` check runs, so an unauthenticated caller learns
-nothing from the allowlist. Request bodies over 1 MiB are refused. `/mcp` is mounted after every
+nothing from the allowlist. A request that declares a body over 1 MiB is refused. `/mcp` is mounted after every
 application layer, so the session, compression and panic layers do not wrap it, and it never reads
 or sets a cookie.
 
@@ -83,6 +83,23 @@ or sets a cookie.
   refuses and names both frames unless `confirm_gap` is set. The check applies only to rolls whose
   logged frames are all plain integers.
 - An omitted date is the server's local today. Aperture and shutter speed are stored bare.
+- A lab development record has a nullable `date_expected` column, the date the lab promised the
+  negatives. The lifecycle derivation ignores it.
+- The lens default cascade (the camera's fixed lens, else the roll's last-used lens, else the
+  roll's default, else the camera's default) and the today default for a shot's date belong to the
+  MCP path, `log_shot`. The REST shot-create route keeps its behavior and stores an omitted lens or
+  date as empty.
+- `record_scan` and `record_post_processing` require an explicit `event`, `started` or `completed`.
+- Frame numbers compare as integers when both are integers, so `05` and `5` are the same frame.
+- A negatives pickup date on a record marked as not collecting negatives is refused.
+- A name matches by label token. The label is split on characters that are not letters or digits,
+  and each word of the query must equal one of those tokens or be a prefix of one, so `35mm` does
+  not match `Nikkor 135mm` and `horn` does not match `Thornton Photo`. A label equal to the query
+  wins outright, and exactly one match is required.
+- A phone app is a non-goal, because it would need a public HTTPS endpoint.
+- The tools that check and then write rely on schema uniqueness for the races that would create a
+  row (a roll's frame number, one lab record per roll, the roll label) and on the catalog having a
+  single writer for every other race.
 - Auditing the catalog against a photo library, self-development records and gear management are
   out of scope.
 

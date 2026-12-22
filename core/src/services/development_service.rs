@@ -29,7 +29,9 @@ pub struct DropOff {
 /// as it is.
 #[derive(Debug, Default)]
 pub struct LabReturn {
-    pub date_received: String,
+    /// The day the lab returned the roll. When `None`, the stored received date
+    /// is kept, or today is recorded if the record has none.
+    pub date_received: Option<String>,
     pub cost: Option<f64>,
     pub date_negatives_picked_up: Option<String>,
 }
@@ -353,6 +355,15 @@ impl DevelopmentService {
                 "This roll already has a lab development record.".to_string(),
             ));
         }
+        if Self::get_self_dev_for_roll(db, input.roll_id)
+            .await?
+            .is_some()
+        {
+            return Err(DomainError::Validation(
+                "This roll already has a self development record. Change that in the app."
+                    .to_string(),
+            ));
+        }
         Self::add_lab_dev(
             db,
             CreateLabDev {
@@ -370,7 +381,8 @@ impl DevelopmentService {
     /// received date, the cost and the pickup date are each set once: a value
     /// that is already stored and differs from the one given refuses the whole
     /// call before anything is written. A value equal to the stored one needs
-    /// no write. Nothing the caller left out is altered.
+    /// no write. Nothing the caller left out is altered. An omitted received date
+    /// keeps the stored one, or records today when the record has none.
     ///
     /// Returns [`SetOutcome::AlreadySet`] only when nothing needed writing.
     ///
@@ -385,11 +397,15 @@ impl DevelopmentService {
         roll_id: i32,
         input: LabReturn,
     ) -> DomainResult<SetOutcome> {
-        let received = input.date_received.trim().to_string();
-        if received.is_empty() {
-            return Err(DomainError::Validation("date: use YYYY-MM-DD".to_string()));
-        }
-        validate_date_opt("date", &Some(received.clone()))?;
+        // A given date, blank or not, is validated; only `None` means omitted.
+        let given_received = match input.date_received {
+            Some(d) if d.trim().is_empty() => {
+                return Err(DomainError::Validation("date: use YYYY-MM-DD".to_string()));
+            }
+            Some(d) => Some(d.trim().to_string()),
+            None => None,
+        };
+        validate_date_opt("date", &given_received)?;
         // A blank pickup date counts as omitted.
         let pickup = input
             .date_negatives_picked_up
@@ -412,7 +428,9 @@ impl DevelopmentService {
             })?;
 
         let stored_received = existing.date_received.as_deref().filter(|d| !d.is_empty());
-        if let Some(stored) = stored_received.filter(|stored| *stored != received) {
+        if let (Some(stored), Some(given)) = (stored_received, given_received.as_deref())
+            && stored != given
+        {
             return Err(DomainError::Validation(format!(
                 "This roll was already received from the lab on {stored}. Change it in the app."
             )));
@@ -445,7 +463,9 @@ impl DevelopmentService {
         let mut update = UpdateLabDev::default();
         let mut write = false;
         if stored_received.is_none() {
-            update.date_received = Some(Some(received));
+            update.date_received = Some(Some(
+                given_received.unwrap_or_else(crate::patch::today_string),
+            ));
             write = true;
         }
         if existing.cost.is_none() && input.cost.is_some() {

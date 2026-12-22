@@ -128,7 +128,7 @@ async fn counter_23_is_refused_when_the_catalog_expects_21() {
     assert_eq!(
         message,
         "The counter implies frame 22, but the catalog expects frame 21. Nothing was logged. \
-         Set confirm_gap to log frame 22 anyway."
+         Ask the owner which frame is right, and set confirm_gap only once the owner confirms frame 22."
     );
     assert_eq!(ShotService::count_for_roll(&db, roll).await.unwrap(), 20);
 }
@@ -426,7 +426,7 @@ async fn a_reading_below_the_expected_frame_is_a_gap_when_not_yet_logged() {
     assert_eq!(
         message,
         "The counter implies frame 2, but the catalog expects frame 5. Nothing was logged. \
-         Set confirm_gap to log frame 2 anyway."
+         Ask the owner which frame is right, and set confirm_gap only once the owner confirms frame 2."
     );
     assert_eq!(ShotService::count_for_roll(&db, roll).await.unwrap(), 3);
 }

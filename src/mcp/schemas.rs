@@ -13,7 +13,7 @@ pub(crate) struct NoInput {}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RollInput {
-    /// The roll's label, such as `2026-014`. Case and surrounding spaces are ignored.
+    /// The roll's label, such as `261221-1`. Case and surrounding spaces are ignored.
     pub roll: String,
 }
 
@@ -35,7 +35,8 @@ pub(crate) struct LogShotArgs {
     pub camera: Option<String>,
     /// The number the frame counter shows after the shot, as the owner said it. Do not subtract one.
     pub counter_reading: Option<i32>,
-    /// Set to true only after the owner confirms skipping ahead of the next expected frame.
+    /// Set to true only after the owner confirms the frame the counter implies, when it differs
+    /// from the next expected frame in either direction.
     #[serde(default)]
     pub confirm_gap: bool,
     /// A lens name. Leave it out to use the lens the roll's last shot used, else the roll's or camera's default.
@@ -48,7 +49,9 @@ pub(crate) struct LogShotArgs {
     pub date: Option<String>,
     /// The time as 24-hour `HH:MM`.
     pub time: Option<String>,
+    /// Where the shot was taken, in the owner's words.
     pub location: Option<String>,
+    /// A note about the shot.
     pub notes: Option<String>,
 }
 
@@ -56,7 +59,7 @@ pub(crate) struct LogShotArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateShotArgs {
-    /// The roll's label, such as `2026-014`.
+    /// The roll's label, such as `261221-1`.
     pub roll: String,
     /// The frame number the shot has now.
     pub frame: String,
@@ -72,7 +75,9 @@ pub(crate) struct UpdateShotArgs {
     pub date: Option<String>,
     /// The time as 24-hour `HH:MM`.
     pub time: Option<String>,
+    /// Where the shot was taken. It replaces the stored location.
     pub location: Option<String>,
+    /// A note about the shot. It replaces the stored note.
     pub notes: Option<String>,
 }
 
@@ -92,6 +97,7 @@ pub(crate) struct LoadRollArgs {
     pub label: Option<String>,
     /// The number of frames. Leave it out to use the film stock's exposure count.
     pub frame_count: Option<i32>,
+    /// A note about the roll.
     pub notes: Option<String>,
 }
 
@@ -99,7 +105,7 @@ pub(crate) struct LoadRollArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FinishRollArgs {
-    /// The roll's label, such as `2026-014`.
+    /// The roll's label, such as `261221-1`.
     pub roll: String,
     /// The date the last frame was shot as `YYYY-MM-DD`. Leave it out for today.
     pub date: Option<String>,
@@ -117,7 +123,7 @@ pub(crate) enum Event {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RecordEventArgs {
-    /// The roll's label, such as `2026-014`.
+    /// The roll's label, such as `261221-1`.
     pub roll: String,
     /// `started` when the work began, `completed` when it finished.
     pub event: Event,
@@ -129,7 +135,7 @@ pub(crate) struct RecordEventArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ArchiveRollArgs {
-    /// The roll's label, such as `2026-014`.
+    /// The roll's label, such as `261221-1`.
     pub roll: String,
     /// The date as `YYYY-MM-DD`. Leave it out for today.
     pub date: Option<String>,
@@ -141,7 +147,7 @@ pub(crate) struct ArchiveRollArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DropOffArgs {
-    /// The roll's label, such as `2026-014`.
+    /// The roll's label, such as `261221-1`.
     pub roll: String,
     /// The lab's name, such as `Horn Photo`.
     pub lab: String,
@@ -155,9 +161,10 @@ pub(crate) struct DropOffArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LabReturnArgs {
-    /// The roll's label, such as `2026-014`.
+    /// The roll's label, such as `261221-1`.
     pub roll: String,
-    /// The date the lab returned the roll as `YYYY-MM-DD`. Leave it out for today.
+    /// The date the lab returned the roll as `YYYY-MM-DD`. Leave it out to keep the recorded
+    /// return date, or to record today when none is recorded.
     pub date: Option<String>,
     /// What the lab charged.
     pub cost: Option<f64>,

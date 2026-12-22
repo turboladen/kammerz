@@ -67,7 +67,7 @@ impl Labels {
 /// A roll as the read tools show it.
 #[derive(Debug, Serialize)]
 pub(crate) struct RollSummary {
-    /// The roll's label, such as `2026-014`.
+    /// The roll's label, such as `261221-1`.
     pub roll: String,
     pub camera: Option<String>,
     pub film_stock: Option<String>,

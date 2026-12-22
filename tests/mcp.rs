@@ -878,6 +878,7 @@ async fn update_shot_changes_only_the_given_fields() {
     assert_eq!(reply["notes"], "Backlit");
     assert!(reply["lens"].as_str().unwrap().contains("50mm"), "{reply}");
     assert_eq!(reply["changed"], json!(["aperture", "shutter_speed"]));
+    assert_eq!(reply["badge"], "Shooting");
 
     let shot = ShotService::get_by_id(&db, id).await.unwrap().unwrap();
     assert_eq!(shot.aperture.as_deref(), Some("8"));
@@ -1667,5 +1668,130 @@ async fn drop_off_at_lab_with_an_invalid_expected_ready_is_refused_and_creates_n
         .await
         .unwrap()
         .is_none()
+    );
+}
+
+#[tokio::test]
+async fn record_lab_return_without_a_date_completes_a_later_pickup() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
+    new_lab(&db, "Horn Photo").await;
+    mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "drop_off_at_lab",
+        json!({ "roll": "A-1", "lab": "Horn Photo", "date": "2026-12-21" }),
+    )
+    .await;
+    mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "record_lab_return",
+        json!({ "roll": "A-1", "date": "2026-12-01" }),
+    )
+    .await;
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "record_lab_return",
+        json!({ "roll": "A-1", "negatives_picked_up": "2026-12-05" }),
+    )
+    .await;
+
+    assert_eq!(reply["received"]["date"], "2026-12-01");
+    assert_eq!(reply["negatives_picked_up"]["date"], "2026-12-05");
+    assert_eq!(reply["already_set"], false);
+    let record = lab_record(&db, roll).await;
+    assert_eq!(record.date_received.as_deref(), Some("2026-12-01"));
+    assert_eq!(
+        record.date_negatives_picked_up.as_deref(),
+        Some("2026-12-05")
+    );
+}
+
+async fn roll_with_frames(db: &DatabaseConnection, label: &str, frames: i32) -> i32 {
+    let roll = new_roll(db, label, Some("2026-12-01")).await;
+    for frame in 1..=frames {
+        new_shot(db, roll, &frame.to_string()).await;
+    }
+    roll
+}
+
+#[tokio::test]
+async fn log_shot_with_the_matching_counter_reading_logs_the_next_frame() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let roll = roll_with_frames(&db, "F-1", 21).await;
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "log_shot",
+        json!({ "roll": "F-1", "counter_reading": 23 }),
+    )
+    .await;
+
+    assert_eq!(reply["frame"], "22");
+    assert_eq!(shot_count(&db, roll).await, 22);
+}
+
+#[tokio::test]
+async fn log_shot_with_a_gap_is_refused_until_confirmed() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let roll = roll_with_frames(&db, "F-1", 20).await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "log_shot",
+        json!({ "roll": "F-1", "counter_reading": 23 }),
+    )
+    .await;
+    assert!(message.contains("frame 22"), "{message}");
+    assert!(message.contains("frame 21"), "{message}");
+    assert_eq!(shot_count(&db, roll).await, 20);
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "log_shot",
+        json!({ "roll": "F-1", "counter_reading": 23, "confirm_gap": true }),
+    )
+    .await;
+    assert_eq!(reply["frame"], "22");
+    assert_eq!(shot_count(&db, roll).await, 21);
+}
+
+#[tokio::test]
+async fn log_shot_for_a_frame_already_logged_is_refused_even_when_confirmed() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let roll = roll_with_frames(&db, "F-1", 21).await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "log_shot",
+        json!({ "roll": "F-1", "counter_reading": 6, "confirm_gap": true }),
+    )
+    .await;
+
+    assert!(message.contains("Frame 5 is already logged"), "{message}");
+    assert_eq!(shot_count(&db, roll).await, 21);
+}
+
+#[tokio::test]
+async fn a_roll_label_that_matches_two_rolls_is_refused() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    // The UNIQUE constraint on the label is case-sensitive, so both rolls exist.
+    new_roll(&db, "A-1", Some("2026-12-01")).await;
+    new_roll(&db, "a-1", Some("2026-12-02")).await;
+
+    let message =
+        common::mcp_call_err(&app, TEST_MCP_TOKEN, "get_roll", json!({ "roll": "A-1" })).await;
+
+    assert!(
+        message.contains("Several rolls are labeled \"A-1\". Correct that in the app."),
+        "{message}"
     );
 }

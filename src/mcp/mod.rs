@@ -36,8 +36,8 @@ const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
 ///
 /// `token_hash` is the SHA-256 digest the presented token must verify against.
 /// `extra_hosts` adds comma-separated `Host` values to rmcp's loopback
-/// defaults. A request with any other `Host` gets 403. A request body over
-/// 1 MiB gets 413. Both checks run only after the token has verified, so a
+/// defaults. A request with any other `Host` gets 403. A request that
+/// declares a body over 1 MiB gets 413. Both checks run only after the token has verified, so a
 /// request without a valid token always gets 401.
 pub fn router(db: DatabaseConnection, token_hash: String, extra_hosts: Option<&str>) -> Router {
     let defaults = StreamableHttpServerConfig::default();

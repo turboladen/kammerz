@@ -421,8 +421,8 @@ impl ShotService {
     /// # Errors
     ///
     /// `DomainError::Validation` when the reading is below 1, the frame is
-    /// already logged on the roll, the frame skips ahead of the next expected
-    /// one without `confirm_gap`, or a lens other than the camera's fixed lens
+    /// already logged on the roll, the frame differs from the next expected one
+    /// (ahead or behind it) without `confirm_gap`, or a lens other than the camera's fixed lens
     /// is named. The gap check applies only when a reading is given and every
     /// frame number on the roll is an integer. `DomainError::NotFound` when no
     /// roll has the id. Any error [`Self::create_shot`] reports.
@@ -437,7 +437,9 @@ impl ShotService {
         // The checks and the write are separate statements, not one
         // transaction. This relies on the catalog having a single writer in
         // practice; a concurrent write between the checks and the write would
-        // not be detected.
+        // not be detected. A duplicate frame from two simultaneous calls is
+        // still refused, because the unique constraint on a roll's frame number
+        // rejects the second insert.
         let expected = Self::suggest_next_frame(db, roll.id).await?;
         let frame = match input.counter_reading {
             Some(reading) => (reading - 1).to_string(),
@@ -461,7 +463,8 @@ impl ShotService {
         {
             return Err(DomainError::Validation(format!(
                 "The counter implies frame {frame}, but the catalog expects frame {expected}. \
-                 Nothing was logged. Set confirm_gap to log frame {frame} anyway."
+                 Nothing was logged. Ask the owner which frame is right, \
+                 and set confirm_gap only once the owner confirms frame {frame}."
             )));
         }
 

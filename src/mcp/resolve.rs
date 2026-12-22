@@ -22,7 +22,10 @@ const KNOWN_CAP: usize = 20;
 
 /// Finds the one candidate `query` names. Matching ignores case. A label equal to
 /// the query wins outright; otherwise every whitespace-separated word of the
-/// query must appear in the label.
+/// query must match the label by token: the label is split on characters that
+/// are not letters or digits, and a word matches when it equals one of those
+/// tokens or is a prefix of one. A word that itself contains punctuation (`2.8`)
+/// matches a run of consecutive label tokens (`f/2.8`).
 ///
 /// # Errors
 ///
@@ -34,7 +37,11 @@ pub(crate) fn pick<'a, T>(
     candidates: &'a [(T, String)],
 ) -> DomainResult<&'a T> {
     let wanted = query.trim().to_lowercase();
-    let words: Vec<&str> = wanted.split_whitespace().collect();
+    let words: Vec<Vec<&str>> = wanted
+        .split_whitespace()
+        .map(tokens)
+        .filter(|word| !word.is_empty())
+        .collect();
 
     let exact: Vec<&(T, String)> = candidates
         .iter()
@@ -47,7 +54,8 @@ pub(crate) fn pick<'a, T>(
             .iter()
             .filter(|(_, label)| {
                 let label = label.to_lowercase();
-                words.iter().all(|word| label.contains(word))
+                let label_tokens = tokens(&label);
+                words.iter().all(|word| word_matches(word, &label_tokens))
             })
             .collect()
     };
@@ -66,6 +74,25 @@ pub(crate) fn pick<'a, T>(
             )))
         }
     }
+}
+
+/// The runs of letters and digits in `text`.
+fn tokens(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+/// Whether `word` (already split into tokens) lines up with a run of
+/// consecutive `label` tokens: every token but the last equal, the last a prefix.
+fn word_matches(word: &[&str], label: &[&str]) -> bool {
+    let Some((last, head)) = word.split_last() else {
+        return false;
+    };
+    label.windows(word.len()).any(|run| {
+        let (run_last, run_head) = run.split_last().expect("windows are non-empty");
+        run_head == head && run_last.starts_with(last)
+    })
 }
 
 /// Every candidate's label, comma-separated and capped at [`KNOWN_CAP`].
@@ -89,18 +116,28 @@ fn known_list<T>(candidates: &[(T, String)]) -> String {
 /// # Errors
 ///
 /// `DomainError::NotFound` listing the labels of the rolls not yet done when no
-/// roll has that label.
+/// roll has that label; `DomainError::Validation` when several rolls share it
+/// (labels differing only in case or surrounding whitespace).
 pub(crate) async fn roll_by_label(
     db: &DatabaseConnection,
     label: &str,
 ) -> DomainResult<RollWithDetails> {
     let wanted = label.trim().to_lowercase();
     let mut rolls = RollService::list_all_with_details(db).await?;
-    if let Some(at) = rolls
+    let same: Vec<usize> = rolls
         .iter()
-        .position(|r| r.roll_id.trim().to_lowercase() == wanted)
-    {
-        return Ok(rolls.swap_remove(at));
+        .enumerate()
+        .filter(|(_, r)| r.roll_id.trim().to_lowercase() == wanted)
+        .map(|(at, _)| at)
+        .collect();
+    match same.as_slice() {
+        [at] => return Ok(rolls.swap_remove(*at)),
+        [] => {}
+        _ => {
+            return Err(DomainError::Validation(format!(
+                "Several rolls are labeled \"{label}\". Correct that in the app."
+            )));
+        }
     }
     let open: Vec<&str> = rolls
         .iter()
@@ -251,6 +288,51 @@ mod tests {
             unknown_roll_message("x", &[]),
             "No roll is labeled \"x\". There are no rolls that are not done."
         );
+    }
+
+    #[test]
+    fn pick_word_matches_whole_token_not_infix() {
+        let c = named(&["Nikkor 35mm f/2", "Nikkor 135mm f/2.8"]);
+        assert_eq!(*pick("lens", "35mm", &c).unwrap(), 0);
+    }
+
+    #[test]
+    fn pick_refuses_a_word_that_only_appears_inside_a_token() {
+        let c = named(&["Nikkor 135mm f/2.8"]);
+        let err = message(pick("lens", "35mm", &c).unwrap_err());
+        assert_eq!(err, "No lens matches \"35mm\". Known: Nikkor 135mm f/2.8.");
+    }
+
+    #[test]
+    fn pick_refuses_horn_for_thornton() {
+        let c = named(&["Thornton Photo"]);
+        assert!(pick("lab", "horn", &c).is_err());
+    }
+
+    #[test]
+    fn pick_horn_photo_picks_horn_not_thornton() {
+        let c = named(&["Horn Photo", "Thornton Photo"]);
+        assert_eq!(*pick("lab", "horn photo", &c).unwrap(), 0);
+    }
+
+    #[test]
+    fn pick_word_may_be_a_token_prefix() {
+        let c = named(&["Nikon F3", "Canon AE-1"]);
+        assert_eq!(*pick("camera", "nik", &c).unwrap(), 0);
+    }
+
+    #[test]
+    fn pick_dotted_word_matches_the_aperture_run() {
+        let c = named(&["Nikkor 28mm f/8", "Nikkor 50mm f/2.8"]);
+        assert_eq!(*pick("lens", "2.8", &c).unwrap(), 1);
+    }
+
+    #[test]
+    fn pick_slashed_word_matches_by_prefix_of_the_last_token() {
+        let c = named(&["Nikkor 50mm f/1.8", "Nikkor 85mm f/2.8"]);
+        assert_eq!(*pick("lens", "f/2", &c).unwrap(), 1);
+        let both = named(&["Nikkor 50mm f/2", "Nikkor 85mm f/2.8"]);
+        assert!(pick("lens", "f/2", &both).is_err());
     }
 
     #[test]

@@ -81,7 +81,9 @@ Never guess one. When a tool lists candidates, ask the owner which one is meant,
 Dates
 - Every date is YYYY-MM-DD. Work out \"tomorrow\" or \"in a week\" from `today` in \
 `get_overview`, never from your own sense of the date, and say the weekday with a date.
-- Leave a date out to mean today. `expected_ready` is the date the lab promised.
+- Leave a date out to mean today. Two exceptions: `update_shot` leaves an omitted field as it is, and \
+`record_lab_return` keeps the return date already recorded, or records today when there is none. \
+`expected_ready` is optional and stays unset when omitted; it is the date the lab promised.
 
 Writing
 - `log_shot`: give `roll`, or give `camera` instead (not both). A camera works only while exactly one \

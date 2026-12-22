@@ -52,8 +52,10 @@ curl -i -X POST http://kammerz.local/mcp \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -d "$BODY"
 
-# 2. The right token with a Host that is not on the list: expect 403.
-curl -i -X POST http://kammerz.local/mcp -H 'Host: evil.example' \
+# 2. The right token with a Host that is not on the list: expect 403. Run this
+#    on the server (or over SSH) against the app's own port, because the reverse
+#    proxy routes by Host and answers a foreign Host itself, so Kammerz never sees it.
+curl -i -X POST http://localhost:3002/mcp -H 'Host: evil.example' \
   -H "Authorization: Bearer $KAMMERZ_TOKEN" \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -d "$BODY"
@@ -70,7 +72,7 @@ curl -i -X POST http://kammerz.local/mcp \
 | 404            | `KAMMERZ_MCP_TOKEN_HASH` is not set in the running service, or the service was not restarted after you set it.                                           |
 | 401            | The header is missing, or the token does not match the stored hash. Check that the token and the hash came from the same `mcp-token` run.                |
 | 403            | The token is right and the `Host` is not allowed. Add the name you connect by to `KAMMERZ_MCP_ALLOWED_HOSTS`.                                            |
-| 413            | The request body is over 1 MiB. Claude Desktop never sends one that large.                                                                               |
+| 413            | The request declares a body over 1 MiB. Claude Desktop never sends one that large.                                                                       |
 | Connect failed | The service is down, or the name does not resolve. Check `systemctl status kammerz` and that `kammerz.local` answers on this network (or the VPN is up). |
 
 ## Connect Claude Desktop
