@@ -4,7 +4,7 @@ use sea_orm::*;
 
 use crate::error::{DbOptionExt, DomainError, DomainResult, OptionExt};
 use crate::friendly::{Op, friendly_txn_err};
-use crate::inputs::{CreateShot, LogShot, LoggedShot, UpdateShot};
+use crate::inputs::{CreateShot, LogShot, LoggedShot, ShotCorrection, UpdateShot};
 use crate::patch::{now_string, today_string, trim, trim_opt};
 use crate::services::camera_service::{CameraService, FIXED_LENS_REFUSAL};
 use crate::services::roll_event_service::RollEventService;
@@ -444,16 +444,7 @@ impl ShotService {
         };
 
         let existing = Self::list_for_roll(db, roll.id).await?;
-        // Integers compare as integers, so an existing "05" is frame 5.
-        let wanted = frame.parse::<i64>().ok();
-        let is_logged = |logged: &str| {
-            let logged = logged.trim();
-            match (wanted, logged.parse::<i64>().ok()) {
-                (Some(a), Some(b)) => a == b,
-                _ => logged == frame,
-            }
-        };
-        if existing.iter().any(|s| is_logged(&s.frame_number)) {
+        if existing.iter().any(|s| same_frame(&s.frame_number, &frame)) {
             return Err(DomainError::Validation(format!(
                 "Frame {frame} is already logged on this roll. Nothing was logged."
             )));
@@ -511,6 +502,107 @@ impl ShotService {
         })
     }
 
+    /// Corrects the shot on roll `roll_id` whose frame is `frame`, returning
+    /// its id. A given field replaces the stored value and an omitted field is
+    /// left alone; a field given as an empty or whitespace-only string counts
+    /// as omitted. A given lens replaces the shot's lens links. Every check
+    /// runs before the one write, so a refusal leaves the shot untouched.
+    ///
+    /// # Errors
+    ///
+    /// `DomainError::Validation` when nothing is given, `new_frame` is a
+    /// different shot's frame, more than one shot on the roll has `frame`, or
+    /// a lens other than the camera's fixed lens is named. `DomainError::NotFound`
+    /// when no roll has the id or no shot on it has `frame`. Any error
+    /// [`Self::update_shot`] reports.
+    pub async fn correct_shot(
+        db: &DatabaseConnection,
+        roll_id: i32,
+        frame: &str,
+        correction: ShotCorrection,
+    ) -> DomainResult<i32> {
+        let given = |v: Option<String>| v.filter(|s| !s.trim().is_empty());
+        let new_frame = given(correction.new_frame);
+        let aperture = given(correction.aperture);
+        let shutter_speed = given(correction.shutter_speed);
+        let date = given(correction.date);
+        let time = given(correction.time);
+        let location = given(correction.location);
+        let notes = given(correction.notes);
+        if new_frame.is_none()
+            && correction.lens_id.is_none()
+            && aperture.is_none()
+            && shutter_speed.is_none()
+            && date.is_none()
+            && time.is_none()
+            && location.is_none()
+            && notes.is_none()
+        {
+            return Err(DomainError::Validation("Nothing to change.".to_string()));
+        }
+
+        let roll = Self::roll(db, roll_id).await?;
+        let shots = Self::list_for_roll(db, roll_id).await?;
+        let matching: Vec<&shot::Model> = shots
+            .iter()
+            .filter(|s| same_frame(&s.frame_number, frame))
+            .collect();
+        let target = match matching.as_slice() {
+            [] => {
+                return Err(DomainError::NotFound(format!(
+                    "Roll {} has no frame {frame}.",
+                    roll.roll_id
+                )));
+            }
+            [only] => *only,
+            _ => {
+                return Err(DomainError::Validation(format!(
+                    "Roll {} has more than one frame {frame}. Correct it in the app.",
+                    roll.roll_id
+                )));
+            }
+        };
+
+        if let Some(wanted) = &new_frame
+            && shots
+                .iter()
+                .any(|s| s.id != target.id && same_frame(&s.frame_number, wanted))
+        {
+            return Err(DomainError::Validation(format!(
+                "Frame {} is already logged on this roll.",
+                wanted.trim()
+            )));
+        }
+
+        if let (Some(fixed), Some(named)) =
+            (Self::fixed_lens_of(db, &roll).await?, correction.lens_id)
+            && fixed != named
+        {
+            return Err(DomainError::Validation(FIXED_LENS_REFUSAL.to_string()));
+        }
+
+        let id = target.id;
+        // An omitted lens maps to `None`, which `update_shot` reads as "leave
+        // the lens links alone".
+        Self::update_shot(
+            db,
+            id,
+            UpdateShot {
+                frame_number: new_frame,
+                aperture: aperture.map(Some),
+                shutter_speed: shutter_speed.map(Some),
+                date: date.map(Some),
+                time: time.map(Some),
+                location: location.map(Some),
+                notes: notes.map(Some),
+                lens_ids: correction.lens_id.map(|l| vec![l]),
+                ..Default::default()
+            },
+        )
+        .await?;
+        Ok(id)
+    }
+
     // --- Helpers ---
 
     pub async fn suggest_next_frame(
@@ -538,5 +630,16 @@ impl ShotService {
             .filter(shot::Column::RollId.eq(roll_id))
             .count(db)
             .await
+    }
+}
+
+/// Whether two frame numbers name the same frame. Integers compare as
+/// integers, so a stored "05" is frame 5; anything else compares as trimmed
+/// text.
+fn same_frame(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    match (a.parse::<i64>(), b.parse::<i64>()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
     }
 }

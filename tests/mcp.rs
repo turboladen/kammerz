@@ -35,6 +35,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "record_scan",
     "search",
     "server_info",
+    "update_shot",
 ];
 
 struct Sent {
@@ -738,6 +739,140 @@ async fn log_shot_takes_a_lens_by_label_and_stores_time_location_and_notes() {
     assert_eq!(shots[0].time.as_deref(), Some("14:05"));
     assert_eq!(shots[0].location.as_deref(), Some("Harbor"));
     assert_eq!(shots[0].notes.as_deref(), Some("Backlit"));
+}
+
+// --- update_shot ---
+
+async fn logged_shot(db: &DatabaseConnection, roll: i32, frame: &str) -> i32 {
+    ShotService::create_shot(
+        db,
+        CreateShot {
+            roll_id: roll,
+            frame_number: frame.into(),
+            aperture: Some("2.8".into()),
+            shutter_speed: Some("1/125".into()),
+            date: Some("2026-12-01".into()),
+            time: Some("10:00".into()),
+            location: Some("Harbor".into()),
+            gps_lat: None,
+            gps_lon: None,
+            notes: Some("Backlit".into()),
+            lens_ids: None,
+        },
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn update_shot_changes_only_the_given_fields() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+    let id = logged_shot(&db, roll, "12").await;
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "update_shot",
+        json!({ "roll": "a-1", "frame": "12", "aperture": "f/8", "shutter_speed": "1/250s" }),
+    )
+    .await;
+    assert_eq!(reply["roll"], "A-1");
+    assert_eq!(reply["frame"], "12");
+    assert_eq!(reply["aperture"], "8");
+    assert_eq!(reply["shutter_speed"], "1/250");
+    assert_eq!(reply["date"]["date"], "2026-12-01");
+    assert_eq!(reply["date"]["weekday"], "Tuesday");
+    assert_eq!(reply["time"], "10:00");
+    assert_eq!(reply["location"], "Harbor");
+    assert_eq!(reply["notes"], "Backlit");
+    assert_eq!(reply["lens"], Value::Null);
+    assert_eq!(reply["changed"], json!(["aperture", "shutter_speed"]));
+
+    let shot = ShotService::get_by_id(&db, id).await.unwrap().unwrap();
+    assert_eq!(shot.aperture.as_deref(), Some("8"));
+    assert_eq!(shot.shutter_speed.as_deref(), Some("1/250"));
+    assert_eq!(shot.frame_number, "12");
+    assert_eq!(shot.date.as_deref(), Some("2026-12-01"));
+    assert_eq!(shot.time.as_deref(), Some("10:00"));
+    assert_eq!(shot.location.as_deref(), Some("Harbor"));
+    assert_eq!(shot.notes.as_deref(), Some("Backlit"));
+}
+
+#[tokio::test]
+async fn update_shot_unknown_frame_writes_nothing() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+    let id = logged_shot(&db, roll, "1").await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "update_shot",
+        json!({ "roll": "A-1", "frame": "9", "aperture": "8" }),
+    )
+    .await;
+    assert_eq!(message, "Roll A-1 has no frame 9.");
+    let shot = ShotService::get_by_id(&db, id).await.unwrap().unwrap();
+    assert_eq!(shot.aperture.as_deref(), Some("2.8"));
+}
+
+#[tokio::test]
+async fn update_shot_new_frame_collision_is_refused() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+    let first = logged_shot(&db, roll, "1").await;
+    logged_shot(&db, roll, "2").await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "update_shot",
+        json!({ "roll": "A-1", "frame": "1", "new_frame": "2" }),
+    )
+    .await;
+    assert_eq!(message, "Frame 2 is already logged on this roll.");
+    let shot = ShotService::get_by_id(&db, first).await.unwrap().unwrap();
+    assert_eq!(shot.frame_number, "1");
+}
+
+#[tokio::test]
+async fn update_shot_with_no_fields_is_refused() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+    logged_shot(&db, roll, "1").await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "update_shot",
+        json!({ "roll": "A-1", "frame": "1" }),
+    )
+    .await;
+    assert_eq!(message, "Nothing to change.");
+}
+
+#[tokio::test]
+async fn update_shot_with_an_unknown_lens_writes_nothing() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+    let id = logged_shot(&db, roll, "1").await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "update_shot",
+        json!({ "roll": "A-1", "frame": "1", "lens": "Zeiss Otus", "aperture": "8" }),
+    )
+    .await;
+    assert!(message.contains("No lens matches"), "{message}");
+    let shot = ShotService::get_by_id(&db, id).await.unwrap().unwrap();
+    assert_eq!(shot.aperture.as_deref(), Some("2.8"));
 }
 
 #[tokio::test]

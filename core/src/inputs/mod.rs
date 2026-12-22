@@ -6,4 +6,4 @@ pub mod shots;
 pub use lab_dev::{CreateLabDev, UpdateLabDev};
 pub use log_shot::{LogShot, LoggedShot};
 pub use rolls::{CreateRoll, LoadRoll, UpdateRoll};
-pub use shots::{CreateShot, UpdateShot};
+pub use shots::{CreateShot, ShotCorrection, UpdateShot};

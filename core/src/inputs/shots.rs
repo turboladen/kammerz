@@ -45,3 +45,21 @@ pub struct UpdateShot {
     pub notes: Option<Option<String>>,
     pub lens_ids: Option<Vec<i32>>,
 }
+
+/// A correction to a shot that is already logged, found by its frame. Every
+/// field is optional: a given field replaces the stored value, an omitted field
+/// leaves it alone, and no field can be cleared. A field given as an empty or
+/// whitespace-only string counts as omitted.
+#[derive(Debug, Default)]
+pub struct ShotCorrection {
+    /// The frame number the shot should have afterwards.
+    pub new_frame: Option<String>,
+    /// The lens the shot should have afterwards. It replaces every lens link.
+    pub lens_id: Option<i32>,
+    pub aperture: Option<String>,
+    pub shutter_speed: Option<String>,
+    pub date: Option<String>,
+    pub time: Option<String>,
+    pub location: Option<String>,
+    pub notes: Option<String>,
+}

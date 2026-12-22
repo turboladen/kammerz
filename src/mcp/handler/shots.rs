@@ -1,7 +1,7 @@
-//! The tool that logs a shot.
+//! The tools that log a shot and correct a logged one.
 
 use kammerz_core::error::{DomainError, DomainResult};
-use kammerz_core::inputs::LogShot;
+use kammerz_core::inputs::{LogShot, ShotCorrection};
 use kammerz_core::services::{
     roll_service::{RollService, RollWithDetails},
     shot_service::ShotService,
@@ -14,8 +14,8 @@ use super::{KammerzMcp, Parameters, domain_result};
 use crate::mcp::{
     normalize::{bare_aperture, bare_shutter},
     resolve,
-    schemas::LogShotArgs,
-    view::{Day, Labels},
+    schemas::{LogShotArgs, UpdateShotArgs},
+    view::{Day, Labels, day_opt},
 };
 
 #[tool_router(router = shots_router, vis = "pub(super)")]
@@ -37,6 +37,25 @@ impl KammerzMcp {
     async fn log_shot(&self, params: Parameters<LogShotArgs>) -> Result<CallToolResult, McpError> {
         let args = tool_input!(params, "log_shot");
         domain_result(log_shot(&self.db, args).await)
+    }
+
+    #[tool(
+        name = "update_shot",
+        description = "Correct a shot that is already logged, for example when the owner says \
+                       frame 12 was actually f/8. Name the roll by its label and the shot by its \
+                       current `frame`. Give only the fields that change: each one replaces the \
+                       stored value, each one left out stays as it is, and no field can be \
+                       cleared. `new_frame` renumbers the shot. A fixed-lens camera refuses a \
+                       different lens. Aperture and shutter speed are stored bare, so `f/8` and \
+                       `1/250s` become `8` and `1/250`.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn update_shot(
+        &self,
+        params: Parameters<UpdateShotArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let args = tool_input!(params, "update_shot");
+        domain_result(update_shot(&self.db, args).await)
     }
 }
 
@@ -117,4 +136,61 @@ async fn shooting_roll_in_camera(
             )))
         }
     }
+}
+
+async fn update_shot(db: &DatabaseConnection, args: UpdateShotArgs) -> DomainResult<Value> {
+    let roll = resolve::roll_by_label(db, &args.roll).await?;
+    // A blank field counts as omitted, here and in core.
+    let given = |v: Option<String>| v.filter(|s| !s.trim().is_empty());
+    let lens_name = given(args.lens);
+    let lens_id = match &lens_name {
+        Some(name) => Some(resolve::lens(db, name).await?.id),
+        None => None,
+    };
+    let correction = ShotCorrection {
+        new_frame: given(args.new_frame),
+        lens_id,
+        aperture: given(args.aperture).as_deref().map(bare_aperture),
+        shutter_speed: given(args.shutter_speed).as_deref().map(bare_shutter),
+        date: given(args.date),
+        time: given(args.time),
+        location: given(args.location),
+        notes: given(args.notes),
+    };
+    let changed: Vec<&str> = [
+        ("new_frame", correction.new_frame.is_some()),
+        ("lens", correction.lens_id.is_some()),
+        ("aperture", correction.aperture.is_some()),
+        ("shutter_speed", correction.shutter_speed.is_some()),
+        ("date", correction.date.is_some()),
+        ("time", correction.time.is_some()),
+        ("location", correction.location.is_some()),
+        ("notes", correction.notes.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(name, was_given)| was_given.then_some(name))
+    .collect();
+
+    let shot_id = ShotService::correct_shot(db, roll.id, &args.frame, correction).await?;
+
+    let shot = ShotService::get_by_id(db, shot_id)
+        .await?
+        .ok_or_else(|| DomainError::NotFound(format!("Shot {shot_id} not found")))?;
+    let labels = Labels::load(db).await?;
+    let lens = ShotService::get_lenses_for_shot(db, shot_id)
+        .await?
+        .first()
+        .and_then(|id| labels.lens(*id));
+    Ok(json!({
+        "roll": roll.roll_id,
+        "frame": shot.frame_number,
+        "date": day_opt(shot.date.as_deref()),
+        "lens": lens,
+        "aperture": shot.aperture,
+        "shutter_speed": shot.shutter_speed,
+        "time": shot.time,
+        "location": shot.location,
+        "notes": shot.notes,
+        "changed": changed,
+    }))
 }

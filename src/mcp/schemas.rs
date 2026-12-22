@@ -52,6 +52,30 @@ pub(crate) struct LogShotArgs {
     pub notes: Option<String>,
 }
 
+/// The input of the `update_shot` tool.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpdateShotArgs {
+    /// The roll's label, such as `2026-014`.
+    pub roll: String,
+    /// The frame number the shot has now.
+    pub frame: String,
+    /// The frame number the shot should have. Another shot on the roll must not have it.
+    pub new_frame: Option<String>,
+    /// A lens name. It replaces the shot's lens.
+    pub lens: Option<String>,
+    /// The f-number, such as `8`.
+    pub aperture: Option<String>,
+    /// The shutter speed, such as `1/250` or `4`.
+    pub shutter_speed: Option<String>,
+    /// The date as `YYYY-MM-DD`.
+    pub date: Option<String>,
+    /// The time as 24-hour `HH:MM`.
+    pub time: Option<String>,
+    pub location: Option<String>,
+    pub notes: Option<String>,
+}
+
 /// The input of the `load_roll` tool.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
