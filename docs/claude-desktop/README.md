@@ -101,6 +101,10 @@ Config). Add this entry under `mcpServers`:
 ```
 
 - `--allow-http` is required because the URL is plain `http://` on a host other than `localhost`.
+  The bearer token therefore crosses the network in clear text, and anyone on the path can read it.
+  The LAN-only deployment accepts that. Away from home, connect through the VPN so the token never
+  crosses an untrusted network. The token also sits in plaintext in `claude_desktop_config.json`, so
+  keep that file private.
 - `--transport http-only` keeps the bridge on streamable HTTP, the only transport the endpoint
   speaks.
 - The token goes in the `env` block, never in `args`: some launchers mangle a space inside an

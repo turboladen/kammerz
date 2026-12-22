@@ -70,14 +70,18 @@ or sets a cookie.
 - Tools take names, not ids: a roll by its label, a camera, lens, film stock or lab by the name the
   owner says. Any unknown or ambiguous name is a refusal that lists the candidates, and nothing is
   written.
-- A write tool records a fact and never replaces a stored value that differs. Repeating a date-recording
-  call with the value already stored succeeds and reports `already_set`. `update_shot` is the one tool that
+- A write tool records a fact and never replaces a stored value that differs. Repeating `finish_roll`,
+  `record_lab_return`, `record_scan`, `record_post_processing` or `archive_roll` with the stored value
+  succeeds and reports `already_set`; `drop_off_at_lab` refuses a repeat, and `load_roll` creates a
+  new roll on every call. `update_shot` is the one tool that
   replaces values, and it is annotated destructive so a client can ask for confirmation.
 - No tool deletes anything or clears a lifecycle date. Those stay in the app behind its confirm
   dialog.
 - `log_shot` takes the counter reading as the owner said it, and the frame is the reading minus
-  one. It always refuses a frame that is already logged, and it refuses a gap past the next
-  expected frame unless `confirm_gap` is set.
+  one. It always refuses a frame that is already logged, and when a counter reading implies a frame
+  other than the next expected one, whether a skipped-ahead frame or an earlier unlogged one, it
+  refuses and names both frames unless `confirm_gap` is set. The check applies only to rolls whose
+  logged frames are all plain integers.
 - An omitted date is the server's local today. Aperture and shutter speed are stored bare.
 - Auditing the catalog against a photo library, self-development records and gear management are
   out of scope.
