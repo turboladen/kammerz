@@ -242,10 +242,10 @@ async fn main() {
                 .on_response(DefaultOnResponse::new().level(Level::INFO)),
         )
         .layer(kammerz::compression::compression_layer());
-    // This call must stay last, after every layer: `/mcp` then sits outside the
-    // session layer, so it never reads or sets a cookie, and it authenticates
-    // with its own bearer token. Its nested route takes precedence over the SPA
-    // fallback above.
+    // This call must stay last, after every layer, so that the session,
+    // compression and panic layers never wrap `/mcp` and it never reads or sets
+    // a cookie. It authenticates with its own bearer token, and its nested route
+    // takes precedence over the SPA fallback above.
     let app = kammerz::mcp::mount(app, &db, &mcp_config);
 
     let port: u16 = std::env::var("PORT")

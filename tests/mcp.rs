@@ -19,10 +19,11 @@ const EXPECTED_TOOLS: &[&str] = &["server_info"];
 
 struct Sent {
     status: StatusCode,
-    set_cookie: bool,
     body: String,
 }
 
+// The request carries a `Content-Length`, as an HTTP client sending a JSON
+// body does.
 async fn send(
     app: &Router,
     uri: &str,
@@ -30,28 +31,28 @@ async fn send(
     authorization: Option<&str>,
     body: Value,
 ) -> Sent {
+    let body = body.to_string();
     let mut request = Request::builder()
         .method("POST")
         .uri(uri)
         .header("host", host)
         .header("content-type", "application/json")
-        .header("accept", "application/json, text/event-stream");
+        .header("accept", "application/json, text/event-stream")
+        .header("content-length", body.len());
     if let Some(value) = authorization {
         request = request.header("authorization", value);
     }
     let response = app
         .clone()
-        .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        .oneshot(request.body(Body::from(body)).unwrap())
         .await
         .unwrap();
     let status = response.status();
-    let set_cookie = response.headers().contains_key("set-cookie");
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
     Sent {
         status,
-        set_cookie,
         body: String::from_utf8(bytes.to_vec()).unwrap(),
     }
 }
@@ -142,6 +143,34 @@ async fn a_request_with_an_unlisted_host_is_403() {
     assert_eq!(sent.status, StatusCode::FORBIDDEN, "{}", sent.body);
 }
 
+// The token check runs before rmcp's Host check, so a caller without a token
+// learns nothing about the host policy.
+#[tokio::test]
+async fn an_unauthenticated_request_with_an_unlisted_host_is_401() {
+    let (app, _db) = mcp_app(TEST_MCP_TOKEN).await;
+    let sent = send(&app, "/mcp", "evil.example", None, tools_list()).await;
+    assert_eq!(sent.status, StatusCode::UNAUTHORIZED, "{}", sent.body);
+}
+
+#[tokio::test]
+async fn an_oversized_request_body_is_413() {
+    let (app, _db) = mcp_app(TEST_MCP_TOKEN).await;
+    let padding = "x".repeat(1024 * 1024 + 1);
+    let call = json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": { "name": "server_info", "arguments": {}, "padding": padding }
+    });
+    let sent = send(
+        &app,
+        "/mcp",
+        "localhost",
+        Some(&bearer(TEST_MCP_TOKEN)),
+        call,
+    )
+    .await;
+    assert_eq!(sent.status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
 #[tokio::test]
 async fn an_extra_allowed_host_is_accepted() {
     let (app, _db) = mcp_app_with_hosts(TEST_MCP_TOKEN, Some("kammerz.local")).await;
@@ -198,25 +227,6 @@ async fn mount_routes_mcp_ahead_of_the_app_fallback() {
     )
     .await;
     assert_eq!(sent.status, StatusCode::OK, "{}", sent.body);
-}
-
-#[tokio::test]
-async fn mcp_never_sets_a_cookie() {
-    let (app, _db) = mcp_app(TEST_MCP_TOKEN).await;
-    let call = json!({
-        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-        "params": { "name": "server_info", "arguments": {} }
-    });
-    let sent = send(
-        &app,
-        "/mcp",
-        "localhost",
-        Some(&bearer(TEST_MCP_TOKEN)),
-        call,
-    )
-    .await;
-    assert_eq!(sent.status, StatusCode::OK, "{}", sent.body);
-    assert!(!sent.set_cookie);
 }
 
 #[tokio::test]

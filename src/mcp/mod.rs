@@ -20,15 +20,23 @@ use rmcp::transport::streamable_http_server::{
     tower::{StreamableHttpServerConfig, StreamableHttpService},
 };
 use sea_orm::DatabaseConnection;
+use tower_http::limit::RequestBodyLimitLayer;
 
 use crate::config::AppConfig;
+
+// The largest legitimate tool call is a few kilobytes. `/mcp` is mounted
+// outside the app's other layers, so it needs its own bound on what a request
+// can make the server read.
+const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
 
 /// The MCP service behind the bearer-token check. Mount it outside the session
 /// layer: it never reads or sets a cookie.
 ///
 /// `token_hash` is the SHA-256 digest the presented token must verify against.
 /// `extra_hosts` adds comma-separated `Host` values to rmcp's loopback
-/// defaults. A request with any other `Host` gets 403.
+/// defaults. A request with any other `Host` gets 403. A request body over
+/// 1 MiB gets 413. Both checks run only after the token has verified, so a
+/// request without a valid token always gets 401.
 pub fn router(db: DatabaseConnection, token_hash: String, extra_hosts: Option<&str>) -> Router {
     let defaults = StreamableHttpServerConfig::default();
     let allowed_hosts = merge_allowed_hosts(defaults.allowed_hosts.clone(), extra_hosts);
@@ -48,9 +56,11 @@ pub fn router(db: DatabaseConnection, token_hash: String, extra_hosts: Option<&s
     );
 
     // The token check wraps everything that can reach rmcp, so an
-    // unauthenticated request learns nothing from the Host check or the handler.
+    // unauthenticated request learns nothing from the Host check or the handler,
+    // and only an authenticated one gets as far as the body limit.
     Router::new()
         .fallback_service(service)
+        .layer(RequestBodyLimitLayer::new(MAX_REQUEST_BODY_BYTES))
         .layer(middleware::from_fn_with_state(
             Arc::<str>::from(token_hash),
             auth::require_mcp_token,
@@ -80,6 +90,7 @@ pub fn mount(app: Router, db: &DatabaseConnection, config: &AppConfig) -> Router
 fn merge_allowed_hosts(defaults: Vec<String>, extra: Option<&str>) -> Vec<String> {
     let mut hosts = defaults;
     hosts.extend(
+        // rmcp's host matching is what lets an entry without a port match any port.
         extra
             .unwrap_or_default()
             .split(',')

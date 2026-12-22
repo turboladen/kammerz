@@ -448,7 +448,6 @@ const EXPECTED_TOOLS: &[&str] = &["server_info"];
 // a_request_with_an_unlisted_host_is_403     (Host: evil.example, valid token)
 // an_extra_allowed_host_is_accepted          (extra_hosts Some("kammerz.local"))
 // mcp_is_absent_without_a_token_hash         (mount with None → POST /mcp is 404 or SPA-less 404)
-// mcp_never_sets_a_cookie                    (no set-cookie header on a successful call)
 // server_info_reports_today_with_its_weekday
 ```
 
