@@ -397,3 +397,146 @@ async fn a_fixed_lens_camera_uses_its_lens_and_refuses_another() {
     .unwrap();
     assert_eq!(again.lens_id, Some(built_in));
 }
+
+#[tokio::test]
+async fn a_negative_counter_reading_is_refused() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db, None, None).await;
+    let message = validation(
+        ShotService::log_shot(&db, reading(roll, -3))
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(message, "counter_reading must be 1 or more.");
+    assert_eq!(ShotService::count_for_roll(&db, roll).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_reading_below_the_expected_frame_is_a_gap_when_not_yet_logged() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db, None, None).await;
+    for frame in ["1", "3", "4"] {
+        add_shot(&db, roll, frame, None).await;
+    }
+    let message = validation(
+        ShotService::log_shot(&db, reading(roll, 3))
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(
+        message,
+        "The counter implies frame 2, but the catalog expects frame 5. Nothing was logged. \
+         Set confirm_gap to log frame 2 anyway."
+    );
+    assert_eq!(ShotService::count_for_roll(&db, roll).await.unwrap(), 3);
+}
+
+#[tokio::test]
+async fn an_omitted_reading_after_a_non_integer_frame_takes_the_next_integer() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db, None, None).await;
+    for frame in ["1", "2", "2A"] {
+        add_shot(&db, roll, frame, None).await;
+    }
+    let logged = ShotService::log_shot(
+        &db,
+        LogShot {
+            roll_id: roll,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(logged.frame_number, "3");
+}
+
+#[tokio::test]
+async fn an_existing_frame_with_a_leading_zero_is_a_duplicate_of_the_integer() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db, None, None).await;
+    add_shot(&db, roll, "05", None).await;
+    let mut input = reading(roll, 6);
+    input.confirm_gap = true;
+    let message = validation(ShotService::log_shot(&db, input).await.unwrap_err());
+    assert_eq!(
+        message,
+        "Frame 5 is already logged on this roll. Nothing was logged."
+    );
+    assert_eq!(ShotService::count_for_roll(&db, roll).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn a_last_shot_with_two_lenses_contributes_the_first_linked_one() {
+    let db = common::test_db().await;
+    let mount = lens_mount::Entity::find()
+        .filter(lens_mount::Column::Name.ne("Fixed Lens"))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    // The higher id is linked first, so id order and link order differ.
+    let a = new_lens(&db, "A", mount).await;
+    let b = new_lens(&db, "B", mount).await;
+    let roll = new_roll(&db, None, None).await;
+    ShotService::create_shot(
+        &db,
+        CreateShot {
+            roll_id: roll,
+            frame_number: "1".to_string(),
+            aperture: None,
+            shutter_speed: None,
+            date: None,
+            time: None,
+            location: None,
+            gps_lat: None,
+            gps_lon: None,
+            notes: None,
+            lens_ids: Some(vec![b, a]),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        ShotService::default_lens_for_roll(&db, roll).await.unwrap(),
+        Some(b)
+    );
+}
+
+#[tokio::test]
+async fn shooting_rolls_for_camera_returns_only_rolls_still_shooting_in_that_camera() {
+    let db = common::test_db().await;
+    let mount = lens_mount::Entity::find()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let camera = new_camera(&db, mount, None).await;
+    let other = new_camera(&db, mount, None).await;
+    let make = |label: &str, camera_id: i32, finished: Option<&str>| CreateRoll {
+        roll_id: label.to_string(),
+        camera_id: Some(camera_id),
+        date_loaded: Some("2026-12-01".to_string()),
+        date_finished: finished.map(Into::into),
+        ..Default::default()
+    };
+    RollService::create_roll(&db, make("B-shooting", camera, None))
+        .await
+        .unwrap();
+    RollService::create_roll(&db, make("A-shooting", camera, None))
+        .await
+        .unwrap();
+    RollService::create_roll(&db, make("C-finished", camera, Some("2026-12-10")))
+        .await
+        .unwrap();
+    RollService::create_roll(&db, make("D-other", other, None))
+        .await
+        .unwrap();
+
+    let rolls = RollService::shooting_rolls_for_camera(&db, camera)
+        .await
+        .unwrap();
+    let labels: Vec<&str> = rolls.iter().map(|r| r.roll_id.as_str()).collect();
+    assert_eq!(labels, ["A-shooting", "B-shooting"]);
+}

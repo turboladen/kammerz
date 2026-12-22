@@ -103,12 +103,7 @@ async fn shooting_roll_in_camera(
     let camera_label = labels
         .camera(camera.id)
         .unwrap_or_else(|| format!("{} {}", camera.brand, camera.model));
-    let mut loaded: Vec<_> = RollService::list_all_with_details(db)
-        .await?
-        .into_iter()
-        .filter(|r| r.camera_id == Some(camera.id) && r.activity().group_key == 0)
-        .collect();
-    loaded.sort_by(|a, b| a.roll_id.cmp(&b.roll_id));
+    let mut loaded = RollService::shooting_rolls_for_camera(db, camera.id).await?;
     match loaded.len() {
         0 => Err(DomainError::Validation(format!(
             "No roll in the shooting phase is loaded in {camera_label}."

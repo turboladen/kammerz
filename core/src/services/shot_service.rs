@@ -2,8 +2,7 @@ use std::collections::HashMap;
 
 use sea_orm::*;
 
-use crate::error::DomainError;
-use crate::error::{DbOptionExt, DomainResult, OptionExt};
+use crate::error::{DbOptionExt, DomainError, DomainResult, OptionExt};
 use crate::friendly::{Op, friendly_txn_err};
 use crate::inputs::{CreateShot, LogShot, LoggedShot, UpdateShot};
 use crate::patch::{now_string, today_string, trim, trim_opt};
@@ -306,7 +305,8 @@ impl ShotService {
         Ok(())
     }
 
-    /// Batch-load all shot-lens associations for every shot in a roll (single query).
+    /// Batch-load all shot-lens associations for every shot in a roll (single
+    /// query), ordered by shot and then by the order the lenses were linked.
     pub async fn get_lenses_for_roll_shots(
         db: &DatabaseConnection,
         roll_id: i32,
@@ -321,7 +321,8 @@ impl ShotService {
             r#"SELECT sl.shot_id, sl.lens_id
                FROM shot_lenses sl
                JOIN shots s ON s.id = sl.shot_id
-               WHERE s.roll_id = $1"#,
+               WHERE s.roll_id = $1
+               ORDER BY sl.shot_id, sl.rowid"#,
             vec![roll_id.into()],
         ))
         .all(db)
@@ -344,7 +345,15 @@ impl ShotService {
         roll_id: i32,
     ) -> DomainResult<Option<i32>> {
         let roll = Self::roll(db, roll_id).await?;
-        if let Some(fixed) = Self::fixed_lens_of(db, &roll).await? {
+        Self::default_lens_of(db, &roll).await
+    }
+
+    async fn default_lens_of(
+        db: &DatabaseConnection,
+        roll: &RollWithDetails,
+    ) -> DomainResult<Option<i32>> {
+        let roll_id = roll.id;
+        if let Some(fixed) = Self::fixed_lens_of(db, roll).await? {
             return Ok(Some(fixed));
         }
         let shots = Self::list_for_roll(db, roll_id).await?;
@@ -425,6 +434,9 @@ impl ShotService {
         }
         let roll = Self::roll(db, input.roll_id).await?;
 
+        // The checks and the insert are not wrapped in a transaction. That is
+        // sound because the pool holds a single connection and the catalog has
+        // one writer, so no other write can land between a check and the insert.
         let expected = Self::suggest_next_frame(db, roll.id).await?;
         let frame = match input.counter_reading {
             Some(reading) => (reading - 1).to_string(),
@@ -432,7 +444,16 @@ impl ShotService {
         };
 
         let existing = Self::list_for_roll(db, roll.id).await?;
-        if existing.iter().any(|s| s.frame_number.trim() == frame) {
+        // Integers compare as integers, so an existing "05" is frame 5.
+        let wanted = frame.parse::<i64>().ok();
+        let is_logged = |logged: &str| {
+            let logged = logged.trim();
+            match (wanted, logged.parse::<i64>().ok()) {
+                (Some(a), Some(b)) => a == b,
+                _ => logged == frame,
+            }
+        };
+        if existing.iter().any(|s| is_logged(&s.frame_number)) {
             return Err(DomainError::Validation(format!(
                 "Frame {frame} is already logged on this roll. Nothing was logged."
             )));
@@ -463,7 +484,7 @@ impl ShotService {
 
         let lens_id = match input.lens_id {
             Some(id) => Some(id),
-            None => Self::default_lens_for_roll(db, roll.id).await?,
+            None => Self::default_lens_of(db, &roll).await?,
         };
         let date = input.date.unwrap_or_else(today_string);
 

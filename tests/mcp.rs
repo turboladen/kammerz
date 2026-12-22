@@ -14,7 +14,7 @@ use common::{TEST_MCP_TOKEN, mcp_app, mcp_app_with_hosts, mcp_call};
 use kammerz::config::AppConfig;
 use kammerz_core::inputs::{CreateRoll, CreateShot};
 use kammerz_core::services::{roll_service::RollService, shot_service::ShotService};
-use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
 
 // The tool list is pinned so that adding or renaming a tool is a deliberate
 // edit here as well.
@@ -695,4 +695,91 @@ async fn log_shot_reply_carries_the_date_with_its_weekday_and_the_badge() {
     assert_eq!(reply["lens"], Value::Null);
     let detail = mcp_call(&app, TEST_MCP_TOKEN, "get_roll", json!({ "roll": "A-1" })).await;
     assert_eq!(reply["badge"], detail["roll"]["badge"]);
+}
+
+#[tokio::test]
+async fn log_shot_takes_a_lens_by_label_and_stores_time_location_and_notes() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+    entity::lens::ActiveModel {
+        brand: Set("Nikkor".into()),
+        model: Set(Some("50mm f/1.8".into())),
+        lens_mount_id: Set(mount_id(&db).await),
+        created_at: Set("2026-01-01".into()),
+        updated_at: Set("2026-01-01".into()),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let lenses = mcp_call(&app, TEST_MCP_TOKEN, "list_lenses", json!({})).await;
+    let label = lenses[0]["label"].as_str().unwrap().to_string();
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "log_shot",
+        json!({
+            "roll": "A-1", "lens": label, "time": "14:05",
+            "location": "Harbor", "notes": "Backlit"
+        }),
+    )
+    .await;
+    assert_eq!(reply["lens"], label.as_str());
+    let shots = ShotService::list_for_roll(&db, roll).await.unwrap();
+    assert_eq!(shots[0].time.as_deref(), Some("14:05"));
+    assert_eq!(shots[0].location.as_deref(), Some("Harbor"));
+    assert_eq!(shots[0].notes.as_deref(), Some("Backlit"));
+}
+
+#[tokio::test]
+async fn list_cameras_shows_a_fixed_lens_only_on_a_fixed_lens_camera() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let fixed_mount = entity::lens_mount::Entity::find()
+        .filter(entity::lens_mount::Column::Name.eq("Fixed Lens"))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let built_in = entity::lens::ActiveModel {
+        brand: Set("Zeiss".into()),
+        model: Set(Some("Tessar".into())),
+        lens_mount_id: Set(fixed_mount),
+        created_at: Set("2026-01-01".into()),
+        updated_at: Set("2026-01-01".into()),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap()
+    .id;
+    entity::camera::ActiveModel {
+        brand: Set("Contax".into()),
+        model: Set("T2".into()),
+        format: Set(entity::camera::CameraFormat::ThirtyFiveMm),
+        lens_mount_id: Set(fixed_mount),
+        default_lens_id: Set(Some(built_in)),
+        created_at: Set("2026-01-01".into()),
+        updated_at: Set("2026-01-01".into()),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    new_camera(&db, "Nikon", "F3", None, "2026-01-02").await;
+
+    let cameras = mcp_call(&app, TEST_MCP_TOKEN, "list_cameras", json!({})).await;
+    let by_label = |label: &str| {
+        cameras
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["label"] == label)
+            .unwrap_or_else(|| panic!("no camera {label}: {cameras}"))
+    };
+    assert_eq!(by_label("Contax T2")["mount"], "Fixed Lens");
+    assert_eq!(by_label("Contax T2")["fixed_lens"], "Zeiss Tessar");
+    assert_eq!(by_label("Nikon F3")["fixed_lens"], Value::Null);
 }

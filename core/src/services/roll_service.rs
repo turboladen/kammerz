@@ -1,7 +1,7 @@
 use sea_orm::*;
 use serde::Serialize;
 
-use crate::activity::{ActivitySignals, RollActivity, derive};
+use crate::activity::{ActivitySignals, RollActivity, SHOOTING_GROUP_KEY, derive};
 use crate::error::{DomainResult, OptionExt};
 use crate::friendly::{Op, friendly_txn_err};
 use crate::inputs::{CreateRoll, UpdateRoll};
@@ -223,6 +223,21 @@ impl RollService {
         ))
         .all(db)
         .await
+    }
+
+    /// The rolls loaded in the camera that are still in the shooting phase,
+    /// ordered by label.
+    pub async fn shooting_rolls_for_camera(
+        db: &DatabaseConnection,
+        camera_id: i32,
+    ) -> DomainResult<Vec<RollWithDetails>> {
+        let mut rolls: Vec<RollWithDetails> = Self::list_for_camera(db, camera_id)
+            .await?
+            .into_iter()
+            .filter(|r| r.activity().group_key == SHOOTING_GROUP_KEY)
+            .collect();
+        rolls.sort_by(|a, b| a.roll_id.cmp(&b.roll_id));
+        Ok(rolls)
     }
 
     /// Import a roll with its shots in a single transaction. An optional

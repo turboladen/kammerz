@@ -124,6 +124,9 @@ fn resolved_flags(sig: &ActivitySignals) -> [bool; 5] {
     ]
 }
 
+/// The `group_key` of a roll still in its shooting phase.
+pub const SHOOTING_GROUP_KEY: i32 = 0;
+
 /// The group/sort key alone — for consumers that need no badge or activity
 /// states (the stats phase tally). Skips [`derive`]'s Vec/String allocations.
 pub fn group_key(sig: &ActivitySignals) -> i32 {
