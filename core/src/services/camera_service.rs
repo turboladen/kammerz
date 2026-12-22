@@ -3,10 +3,24 @@ use sea_orm::*;
 use ::entity::camera::{self, Entity as Camera};
 use ::entity::camera_lens::{self, Entity as CameraLens};
 use ::entity::camera_maintenance::{self, Entity as CameraMaintenance};
+use ::entity::lens_mount;
+
+/// The name of the lens mount that marks a camera whose lens cannot be removed.
+pub const FIXED_LENS_MOUNT: &str = "Fixed Lens";
 
 pub struct CameraService;
 
 impl CameraService {
+    /// The id of the lens built into `camera`, when `mount` (its lens mount) is
+    /// the fixed-lens mount and the camera names a default lens.
+    pub fn fixed_lens_id(camera: &camera::Model, mount: &lens_mount::Model) -> Option<i32> {
+        if mount.name == FIXED_LENS_MOUNT {
+            camera.default_lens_id
+        } else {
+            None
+        }
+    }
+
     pub async fn list_all(db: &DatabaseConnection) -> Result<Vec<camera::Model>, DbErr> {
         Camera::find()
             .order_by_asc(camera::Column::Brand)

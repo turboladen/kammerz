@@ -25,6 +25,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "list_film_stocks",
     "list_labs",
     "list_lenses",
+    "log_shot",
     "search",
     "server_info",
 ];
@@ -512,4 +513,186 @@ async fn get_overview_orders_by_phase_then_most_recent() {
         .map(|r| r["group_key"].as_i64().unwrap())
         .collect();
     assert!(keys[0] == 0 && keys[1] == 0 && keys[2] > 0, "{keys:?}");
+}
+
+// --- log_shot ---
+
+async fn new_roll_on(
+    db: &DatabaseConnection,
+    label: &str,
+    camera: i32,
+    loaded: &str,
+    finished: Option<&str>,
+) -> i32 {
+    RollService::create_roll(
+        db,
+        CreateRoll {
+            roll_id: label.into(),
+            camera_id: Some(camera),
+            date_loaded: Some(loaded.into()),
+            date_finished: finished.map(Into::into),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+}
+
+async fn shot_count(db: &DatabaseConnection, roll: i32) -> u64 {
+    ShotService::count_for_roll(db, roll).await.unwrap()
+}
+
+#[tokio::test]
+async fn log_shot_by_camera_finds_the_one_loaded_roll() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let other = new_camera(&db, "Canon", "AE-1", None, "2026-01-02").await;
+    let loaded = new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+    let elsewhere = new_roll_on(&db, "B-2", other, "2026-12-01", None).await;
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "log_shot",
+        json!({ "camera": "Nikon F3", "counter_reading": 1, "confirm_gap": true }),
+    )
+    .await;
+    assert_eq!(reply["roll"], "A-1");
+    assert_eq!(reply["frame"], "0");
+    assert_eq!(shot_count(&db, loaded).await, 1);
+    assert_eq!(shot_count(&db, elsewhere).await, 0);
+}
+
+#[tokio::test]
+async fn log_shot_by_camera_with_no_loaded_roll_writes_nothing() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let finished = new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-11-20")).await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "log_shot",
+        json!({ "camera": "Nikon F3" }),
+    )
+    .await;
+    assert_eq!(
+        message,
+        "No roll in the shooting phase is loaded in Nikon F3."
+    );
+    assert_eq!(shot_count(&db, finished).await, 0);
+}
+
+#[tokio::test]
+async fn log_shot_by_camera_with_two_loaded_rolls_lists_both() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let a = new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+    let b = new_roll_on(&db, "B-2", camera, "2026-12-02", None).await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "log_shot",
+        json!({ "camera": "Nikon F3" }),
+    )
+    .await;
+    assert_eq!(
+        message,
+        "Nikon F3 has more than one roll in the shooting phase: A-1, B-2. Say which."
+    );
+    assert_eq!(shot_count(&db, a).await + shot_count(&db, b).await, 0);
+}
+
+#[tokio::test]
+async fn log_shot_needs_exactly_one_of_roll_and_camera() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+
+    let both = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "log_shot",
+        json!({ "roll": "A-1", "camera": "Nikon F3" }),
+    )
+    .await;
+    assert_eq!(both, "Give roll or camera, not both.");
+    let neither = common::mcp_call_err(&app, TEST_MCP_TOKEN, "log_shot", json!({})).await;
+    assert_eq!(neither, "Give a roll or a camera.");
+    assert_eq!(shot_count(&db, roll).await, 0);
+}
+
+#[tokio::test]
+async fn log_shot_with_an_unknown_lens_writes_nothing() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "log_shot",
+        json!({ "roll": "A-1", "lens": "Zeiss Otus" }),
+    )
+    .await;
+    assert!(message.contains("No lens matches"), "{message}");
+    assert_eq!(shot_count(&db, roll).await, 0);
+}
+
+#[tokio::test]
+async fn log_shot_strips_f_slash_and_trailing_s() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+
+    mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "log_shot",
+        json!({ "roll": "A-1", "aperture": "f/2.8", "shutter_speed": "1/125s" }),
+    )
+    .await;
+    let shots = ShotService::list_for_roll(&db, roll).await.unwrap();
+    assert_eq!(shots.len(), 1);
+    assert_eq!(shots[0].aperture.as_deref(), Some("2.8"));
+    assert_eq!(shots[0].shutter_speed.as_deref(), Some("1/125"));
+}
+
+#[tokio::test]
+async fn log_shot_rejects_an_unknown_argument() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "log_shot",
+        json!({ "roll": "A-1", "frame_number": 5 }),
+    )
+    .await;
+    assert!(message.contains("log_shot"), "{message}");
+    assert!(message.contains("frame_number"), "{message}");
+    assert_eq!(shot_count(&db, roll).await, 0);
+}
+
+#[tokio::test]
+async fn log_shot_reply_carries_the_date_with_its_weekday_and_the_badge() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "log_shot",
+        json!({ "roll": "a-1", "date": "2026-12-21" }),
+    )
+    .await;
+    assert_eq!(reply["date"]["date"], "2026-12-21");
+    assert_eq!(reply["date"]["weekday"], "Monday");
+    assert_eq!(reply["lens"], Value::Null);
+    let detail = mcp_call(&app, TEST_MCP_TOKEN, "get_roll", json!({ "roll": "A-1" })).await;
+    assert_eq!(reply["badge"], detail["roll"]["badge"]);
 }

@@ -35,6 +35,7 @@ macro_rules! tool_input {
 
 mod info;
 mod reads;
+mod shots;
 
 #[derive(Clone)]
 pub(crate) struct KammerzMcp {
@@ -50,8 +51,9 @@ impl KammerzMcp {
 /// Every tool the server offers, combined from the per-area routers.
 // The router is built once: a fresh handler serves each request, and the
 // `#[tool_handler]` expansion evaluates this expression on every call.
-pub(crate) static TOOL_ROUTER: LazyLock<ToolRouter<KammerzMcp>> =
-    LazyLock::new(|| KammerzMcp::info_router() + KammerzMcp::reads_router());
+pub(crate) static TOOL_ROUTER: LazyLock<ToolRouter<KammerzMcp>> = LazyLock::new(|| {
+    KammerzMcp::info_router() + KammerzMcp::reads_router() + KammerzMcp::shots_router()
+});
 
 /// The server's local date, which is the one an omitted date stands for.
 fn today() -> NaiveDate {

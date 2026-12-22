@@ -124,9 +124,6 @@ fn unknown_roll_message(label: &str, open: &[&str]) -> String {
 
 /// The camera `name` refers to, sold cameras included. Duplicate cameras are
 /// told apart by the labels `kammerz_core::display` gives them.
-// The write tools are the callers of the four name resolvers below; until they
-// exist the functions have none.
-#[allow(dead_code)]
 pub(crate) async fn camera(db: &DatabaseConnection, name: &str) -> DomainResult<camera::Model> {
     let cameras = CameraService::list_all(db).await?;
     let labels = camera_labels(&cameras);
@@ -141,7 +138,6 @@ pub(crate) async fn camera(db: &DatabaseConnection, name: &str) -> DomainResult<
 }
 
 /// The lens `name` refers to, sold lenses included.
-#[allow(dead_code)]
 pub(crate) async fn lens(db: &DatabaseConnection, name: &str) -> DomainResult<lens::Model> {
     let lenses = LensService::list_all(db).await?;
     let labels = lens_labels(&lenses);
@@ -155,6 +151,8 @@ pub(crate) async fn lens(db: &DatabaseConnection, name: &str) -> DomainResult<le
     pick("lens", name, &candidates).cloned()
 }
 
+// The roll tools are the callers of the two name resolvers below; until they
+// exist the functions have none.
 /// The film stock `name` refers to.
 #[allow(dead_code)]
 pub(crate) async fn film_stock(

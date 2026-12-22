@@ -2,14 +2,19 @@ use std::collections::HashMap;
 
 use sea_orm::*;
 
+use crate::error::DomainError;
 use crate::error::{DbOptionExt, DomainResult, OptionExt};
 use crate::friendly::{Op, friendly_txn_err};
-use crate::inputs::{CreateShot, UpdateShot};
-use crate::patch::{now_string, trim, trim_opt};
+use crate::inputs::{CreateShot, LogShot, LoggedShot, UpdateShot};
+use crate::patch::{now_string, today_string, trim, trim_opt};
+use crate::services::camera_service::CameraService;
 use crate::services::roll_event_service::RollEventService;
+use crate::services::roll_service::{RollService, RollWithDetails};
 use crate::validate::{
     require_nonempty, validate_date_opt, validate_lat, validate_lon, validate_time,
 };
+use ::entity::camera::Entity as Camera;
+use ::entity::lens_mount::Entity as LensMount;
 use ::entity::roll_event::{RefKind, RollEventType};
 use ::entity::shot::{self, Entity as Shot};
 use ::entity::shot_lens::{self, Entity as ShotLens};
@@ -322,6 +327,169 @@ impl ShotService {
         .all(db)
         .await?;
         Ok(rows.into_iter().map(|r| (r.shot_id, r.lens_id)).collect())
+    }
+
+    // --- Logging from a frame counter ---
+
+    /// The lens a new shot on this roll gets when none is named: the camera's
+    /// fixed lens, else the lens of the roll's most recently logged shot that
+    /// has one, else the roll's default lens, else the camera's default lens.
+    /// A shot with several lenses contributes its first linked lens.
+    ///
+    /// # Errors
+    ///
+    /// `DomainError::NotFound` when no roll has `roll_id`.
+    pub async fn default_lens_for_roll(
+        db: &DatabaseConnection,
+        roll_id: i32,
+    ) -> DomainResult<Option<i32>> {
+        let roll = Self::roll(db, roll_id).await?;
+        if let Some(fixed) = Self::fixed_lens_of(db, &roll).await? {
+            return Ok(Some(fixed));
+        }
+        let shots = Self::list_for_roll(db, roll_id).await?;
+        let links = Self::get_lenses_for_roll_shots(db, roll_id).await?;
+        let last_used = shots
+            .iter()
+            .rev()
+            .find_map(|s| links.iter().find(|(shot_id, _)| *shot_id == s.id))
+            .map(|(_, lens_id)| *lens_id);
+        if last_used.is_some() {
+            return Ok(last_used);
+        }
+        if roll.lens_id.is_some() {
+            return Ok(roll.lens_id);
+        }
+        match roll.camera_id {
+            Some(camera_id) => Ok(CameraService::get_by_id(db, camera_id)
+                .await?
+                .and_then(|c| c.default_lens_id)),
+            None => Ok(None),
+        }
+    }
+
+    /// The fixed lens of the roll's camera, when the camera's mount is the
+    /// fixed-lens mount. A roll without a camera has none.
+    ///
+    /// # Errors
+    ///
+    /// `DomainError::NotFound` when no roll has `roll_id`.
+    pub async fn fixed_lens_for_roll(
+        db: &DatabaseConnection,
+        roll_id: i32,
+    ) -> DomainResult<Option<i32>> {
+        let roll = Self::roll(db, roll_id).await?;
+        Self::fixed_lens_of(db, &roll).await
+    }
+
+    async fn roll(db: &DatabaseConnection, roll_id: i32) -> DomainResult<RollWithDetails> {
+        RollService::get_with_details(db, roll_id)
+            .await?
+            .or_not_found("Roll", roll_id)
+    }
+
+    async fn fixed_lens_of(
+        db: &DatabaseConnection,
+        roll: &RollWithDetails,
+    ) -> DomainResult<Option<i32>> {
+        let Some(camera_id) = roll.camera_id else {
+            return Ok(None);
+        };
+        let Some(camera) = Camera::find_by_id(camera_id).one(db).await? else {
+            return Ok(None);
+        };
+        let Some(mount) = LensMount::find_by_id(camera.lens_mount_id).one(db).await? else {
+            return Ok(None);
+        };
+        Ok(CameraService::fixed_lens_id(&camera, &mount))
+    }
+
+    /// Logs a shot from a frame counter reading. The shot's frame is the
+    /// reading minus one, or the next expected frame when there is no reading.
+    /// Every check runs before the one write, so a refusal leaves the roll
+    /// untouched.
+    ///
+    /// # Errors
+    ///
+    /// `DomainError::Validation` when the reading is below 1, the frame is
+    /// already logged on the roll, the frame skips ahead of the next expected
+    /// one without `confirm_gap`, or a lens other than the camera's fixed lens
+    /// is named. The gap check applies only when a reading is given and every
+    /// frame number on the roll is an integer. `DomainError::NotFound` when no
+    /// roll has the id. Any error [`Self::create_shot`] reports.
+    pub async fn log_shot(db: &DatabaseConnection, input: LogShot) -> DomainResult<LoggedShot> {
+        if input.counter_reading.is_some_and(|reading| reading < 1) {
+            return Err(DomainError::Validation(
+                "counter_reading must be 1 or more.".to_string(),
+            ));
+        }
+        let roll = Self::roll(db, input.roll_id).await?;
+
+        let expected = Self::suggest_next_frame(db, roll.id).await?;
+        let frame = match input.counter_reading {
+            Some(reading) => (reading - 1).to_string(),
+            None => expected.clone(),
+        };
+
+        let existing = Self::list_for_roll(db, roll.id).await?;
+        if existing.iter().any(|s| s.frame_number.trim() == frame) {
+            return Err(DomainError::Validation(format!(
+                "Frame {frame} is already logged on this roll. Nothing was logged."
+            )));
+        }
+
+        let all_integers = existing
+            .iter()
+            .all(|s| s.frame_number.trim().parse::<i64>().is_ok());
+        if input.counter_reading.is_some()
+            && all_integers
+            && frame != expected
+            && !input.confirm_gap
+        {
+            return Err(DomainError::Validation(format!(
+                "The counter implies frame {frame}, but the catalog expects frame {expected}. \
+                 Nothing was logged. Set confirm_gap to log frame {frame} anyway."
+            )));
+        }
+
+        let fixed = Self::fixed_lens_of(db, &roll).await?;
+        if let (Some(fixed), Some(named)) = (fixed, input.lens_id)
+            && fixed != named
+        {
+            return Err(DomainError::Validation(
+                "This camera has a fixed lens; a shot on it cannot use another lens.".to_string(),
+            ));
+        }
+
+        let lens_id = match input.lens_id {
+            Some(id) => Some(id),
+            None => Self::default_lens_for_roll(db, roll.id).await?,
+        };
+        let date = input.date.unwrap_or_else(today_string);
+
+        let shot_id = Self::create_shot(
+            db,
+            CreateShot {
+                roll_id: roll.id,
+                frame_number: frame.clone(),
+                aperture: input.aperture,
+                shutter_speed: input.shutter_speed,
+                date: Some(date.clone()),
+                time: input.time,
+                location: input.location,
+                gps_lat: None,
+                gps_lon: None,
+                notes: input.notes,
+                lens_ids: lens_id.map(|id| vec![id]),
+            },
+        )
+        .await?;
+        Ok(LoggedShot {
+            shot_id,
+            frame_number: frame,
+            date,
+            lens_id,
+        })
     }
 
     // --- Helpers ---

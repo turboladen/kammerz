@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use ::entity::lens_mount;
 use kammerz_core::display::{film_stock_label, lens_labels};
 use kammerz_core::error::DomainResult;
 use kammerz_core::services::{
@@ -22,9 +23,6 @@ use crate::mcp::{
     schemas::{NoInput, RollInput, SearchInput},
     view::{Day, Labels, RollSummary, day_opt},
 };
-
-/// The mount name that marks a camera whose lens cannot be removed.
-const FIXED_LENS_MOUNT: &str = "Fixed Lens";
 
 #[tool_router(router = reads_router, vis = "pub(super)")]
 impl KammerzMcp {
@@ -218,25 +216,22 @@ async fn cameras(db: &DatabaseConnection) -> DomainResult<Vec<CameraView>> {
     let cameras = CameraService::list_all(db).await?;
     let labels = kammerz_core::display::camera_labels(&cameras);
     let lens_labels = lens_labels(&LensService::list_all(db).await?);
-    let mounts = mount_names(db).await?;
+    let mounts: HashMap<i32, lens_mount::Model> = LensMountService::list_all(db)
+        .await?
+        .into_iter()
+        .map(|mount| (mount.id, mount))
+        .collect();
     Ok(cameras
         .iter()
         .map(|camera| {
-            let mount = mounts
-                .get(&camera.lens_mount_id)
-                .cloned()
-                .unwrap_or_default();
-            let fixed_lens = if mount == FIXED_LENS_MOUNT {
-                camera
-                    .default_lens_id
-                    .and_then(|id| lens_labels.get(&id).cloned())
-            } else {
-                None
-            };
+            let mount = mounts.get(&camera.lens_mount_id);
+            let fixed_lens = mount
+                .and_then(|mount| CameraService::fixed_lens_id(camera, mount))
+                .and_then(|id| lens_labels.get(&id).cloned());
             CameraView {
                 label: labels[&camera.id].clone(),
                 format: camera.format.clone(),
-                mount,
+                mount: mount.map(|m| m.name.clone()).unwrap_or_default(),
                 sold: camera.date_sold.is_some(),
                 fixed_lens,
             }

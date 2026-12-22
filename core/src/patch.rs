@@ -6,6 +6,11 @@ pub fn now_string() -> String {
     chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
+/// The server's local date as `YYYY-MM-DD`, the date an omitted date stands for.
+pub fn today_string() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
 /// Deserializes a field as `Option<Option<T>>` to distinguish between:
 /// - Field absent from JSON → `None` (don't update; requires `#[serde(default)]` on struct)
 /// - Field present as `null` → `Some(None)` (set to NULL in DB)
