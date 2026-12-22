@@ -51,7 +51,8 @@ fn disambiguate(items: Vec<Labeled<'_>>) -> HashMap<i32, String> {
 }
 
 /// The label of each camera by id: `brand model`, with `(S/N x)` or `(Copy N)`
-/// added to cameras that share a name.
+/// added to cameras that share a name. Labels are unique across every camera
+/// passed in, sold ones included.
 pub fn camera_labels(cameras: &[camera::Model]) -> HashMap<i32, String> {
     disambiguate(
         cameras
@@ -87,8 +88,12 @@ pub fn lens_label(lens: &lens::Model) -> String {
 }
 
 /// The label of each lens by id: [`lens_label`], with `(S/N x)` or `(Copy N)`
-/// added to lenses that share a name.
+/// added to lenses that share a name. Labels are unique across every lens
+/// passed in, sold ones included.
 pub fn lens_labels(lenses: &[lens::Model]) -> HashMap<i32, String> {
+    // The app disambiguates only the lenses a photographer still owns. A sold
+    // lens stays a candidate here because old shots used it, so it must not
+    // share a label with an owned lens of the same name.
     disambiguate(
         lenses
             .iter()
@@ -102,9 +107,14 @@ pub fn lens_labels(lenses: &[lens::Model]) -> HashMap<i32, String> {
     )
 }
 
-/// A film stock's name: `brand name`.
+/// A film stock's name: `brand name`, or just the name when the brand is empty.
+pub fn film_stock_name(brand: &str, name: &str) -> String {
+    format!("{brand} {name}").trim().to_string()
+}
+
+/// A film stock's name as the app shows it.
 pub fn film_stock_label(stock: &film_stock::Model) -> String {
-    format!("{} {}", stock.brand, stock.name)
+    film_stock_name(&stock.brand, &stock.name)
 }
 
 #[cfg(test)]
@@ -245,6 +255,21 @@ mod tests {
         assert_eq!(m[&1], "Nikon Nikkor 50mm (S/N 777)");
         assert_eq!(m[&2], "Nikon Nikkor 50mm (Copy 1)");
         assert_eq!(m[&3], "Nikon Other");
+    }
+
+    #[test]
+    fn a_sold_duplicate_still_gets_a_distinct_label() {
+        let owned = lens(1, "Nikon", Some("Nikkor 50mm"), None, None);
+        let mut sold = lens(2, "Nikon", Some("Nikkor 50mm"), None, None);
+        sold.date_sold = Some("2026-02-01".into());
+        let m = lens_labels(&[owned, sold]);
+        assert_ne!(m[&1], m[&2]);
+    }
+
+    #[test]
+    fn film_stock_name_joins_brand_and_name() {
+        assert_eq!(film_stock_name("Kodak", "Portra 400"), "Kodak Portra 400");
+        assert_eq!(film_stock_name("", "Portra 400"), "Portra 400");
     }
 
     #[test]

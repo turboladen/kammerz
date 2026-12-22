@@ -388,7 +388,7 @@ async fn get_overview_reports_shot_count_and_last_frame() {
 }
 
 #[tokio::test]
-async fn get_roll_unknown_label_lists_nothing_and_errors() {
+async fn get_roll_unknown_label_writes_nothing_and_lists_open_rolls() {
     let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
     new_roll(&db, "KNOWN-1", Some("2026-12-01")).await;
     let message = common::mcp_call_err(
@@ -460,4 +460,56 @@ async fn the_simple_lists_and_search_answer() {
     .await;
     assert_eq!(found["rolls"][0]["roll"], "FIND-ME-1");
     assert!(found["rolls"][0]["badge"].is_string());
+}
+
+#[tokio::test]
+async fn get_overview_orders_by_phase_then_most_recent() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    // Creation order is the reverse of the expected order, so an unsorted list
+    // (newest created first) cannot pass.
+    let newer = new_roll(&db, "ORD-NEWER", Some("2026-12-02")).await;
+    let older = new_roll(&db, "ORD-OLDER", Some("2026-12-01")).await;
+    // A later phase: it has shots and a finish date.
+    let later = new_roll(&db, "ORD-LATER", Some("2026-01-01")).await;
+    new_shot(&db, later, "1").await;
+    let patch = kammerz_core::inputs::UpdateRoll {
+        date_finished: Some(Some("2026-01-02".into())),
+        ..Default::default()
+    };
+    RollService::update_roll(&db, later, patch).await.unwrap();
+    // Timestamps have one-second resolution, so set them explicitly. The list is
+    // newest-created first, so creation times run opposite to the expected order.
+    for (id, created, updated) in [
+        (newer, "2026-12-01 10:00:00", "2026-12-11 10:00:00"),
+        (older, "2026-12-02 10:00:00", "2026-12-10 10:00:00"),
+        (later, "2026-12-03 10:00:00", "2026-12-12 10:00:00"),
+    ] {
+        entity::roll::ActiveModel {
+            id: Set(id),
+            created_at: Set(created.into()),
+            updated_at: Set(updated.into()),
+            ..Default::default()
+        }
+        .update(&db)
+        .await
+        .unwrap();
+    }
+
+    let overview = mcp_call(&app, TEST_MCP_TOKEN, "get_overview", json!({})).await;
+    let order: Vec<&str> = overview["rolls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["roll"].as_str().unwrap())
+        .filter(|label| label.starts_with("ORD-"))
+        .collect();
+    assert_eq!(order, ["ORD-NEWER", "ORD-OLDER", "ORD-LATER"]);
+    let keys: Vec<i64> = overview["rolls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["roll"].as_str().unwrap().starts_with("ORD-"))
+        .map(|r| r["group_key"].as_i64().unwrap())
+        .collect();
+    assert!(keys[0] == 0 && keys[1] == 0 && keys[2] > 0, "{keys:?}");
 }

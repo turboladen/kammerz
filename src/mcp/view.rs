@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use chrono::NaiveDate;
-use kammerz_core::display::{camera_labels, lens_labels};
+use kammerz_core::display::{camera_labels, film_stock_name, lens_labels};
 use kammerz_core::error::DomainResult;
 use kammerz_core::services::{
     camera_service::CameraService, lens_service::LensService, roll_service::RollWithDetails,
@@ -88,11 +88,10 @@ impl RollSummary {
         RollSummary {
             roll: roll.roll_id.clone(),
             camera: roll.camera_id.and_then(|id| labels.camera(id)),
-            film_stock: roll.film_stock_brand.as_ref().map(|brand| {
-                format!("{brand} {}", roll.film_stock_name.as_deref().unwrap_or(""))
-                    .trim()
-                    .to_string()
-            }),
+            film_stock: roll
+                .film_stock_brand
+                .as_deref()
+                .map(|brand| film_stock_name(brand, roll.film_stock_name.as_deref().unwrap_or(""))),
             default_lens: roll.lens_id.and_then(|id| labels.lens(id)),
             badge: activity.badge,
             group_key: activity.group_key,

@@ -95,22 +95,31 @@ pub(crate) async fn roll_by_label(
     label: &str,
 ) -> DomainResult<RollWithDetails> {
     let wanted = label.trim().to_lowercase();
-    let rolls = RollService::list_all_with_details(db).await?;
-    if let Some(roll) = rolls
+    let mut rolls = RollService::list_all_with_details(db).await?;
+    if let Some(at) = rolls
         .iter()
         .position(|r| r.roll_id.trim().to_lowercase() == wanted)
     {
-        return Ok(rolls.into_iter().nth(roll).expect("position is in range"));
+        return Ok(rolls.swap_remove(at));
     }
     let open: Vec<&str> = rolls
         .iter()
         .filter(|r| !r.activity().done)
         .map(|r| r.roll_id.as_str())
         .collect();
-    Err(DomainError::NotFound(format!(
-        "No roll is labeled \"{label}\". Rolls not yet done: {}.",
-        open.join(", ")
-    )))
+    Err(DomainError::NotFound(unknown_roll_message(label, &open)))
+}
+
+/// The refusal for a roll label that no roll has, listing the open rolls.
+fn unknown_roll_message(label: &str, open: &[&str]) -> String {
+    if open.is_empty() {
+        format!("No roll is labeled \"{label}\". There are no rolls that are not done.")
+    } else {
+        format!(
+            "No roll is labeled \"{label}\". Rolls not yet done: {}.",
+            open.join(", ")
+        )
+    }
 }
 
 /// The camera `name` refers to, sold cameras included. Duplicate cameras are
@@ -231,6 +240,22 @@ mod tests {
         assert_eq!(
             err,
             "\"F3\" matches more than one camera: Nikon F3 (S/N 1234), Nikon F3 (S/N 9876). Say which."
+        );
+    }
+
+    #[test]
+    fn unknown_roll_message_lists_open_rolls() {
+        assert_eq!(
+            unknown_roll_message("x", &["a", "b"]),
+            "No roll is labeled \"x\". Rolls not yet done: a, b."
+        );
+    }
+
+    #[test]
+    fn unknown_roll_message_with_no_open_rolls_says_so() {
+        assert_eq!(
+            unknown_roll_message("x", &[]),
+            "No roll is labeled \"x\". There are no rolls that are not done."
         );
     }
 
