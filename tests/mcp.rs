@@ -1509,3 +1509,28 @@ async fn record_lab_return_without_a_drop_off_is_refused() {
         "{message}"
     );
 }
+
+#[tokio::test]
+async fn drop_off_at_lab_with_an_invalid_expected_ready_is_refused_and_creates_no_record() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
+    new_lab(&db, "Horn Photo").await;
+
+    common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "drop_off_at_lab",
+        json!({ "roll": "A-1", "lab": "Horn Photo", "expected_ready": "next week" }),
+    )
+    .await;
+
+    assert!(
+        kammerz_core::services::development_service::DevelopmentService::get_lab_dev_for_roll(
+            &db, roll
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+}

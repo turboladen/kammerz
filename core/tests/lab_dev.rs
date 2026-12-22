@@ -526,3 +526,160 @@ async fn record_return_with_an_invalid_date_writes_nothing() {
     }
     assert_eq!(lab_record(&db, roll).await.date_received, None);
 }
+
+#[tokio::test]
+async fn record_return_refuses_a_pickup_on_a_waived_record_and_writes_nothing() {
+    let db = common::test_db().await;
+    let roll = dropped_off_roll(&db).await;
+    let id = lab_record(&db, roll).await.id;
+    DevelopmentService::edit_lab_dev(
+        &db,
+        id,
+        UpdateLabDev {
+            negatives_not_collecting: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let before = lab_record(&db, roll).await;
+
+    let err = DevelopmentService::record_return(
+        &db,
+        roll,
+        LabReturn {
+            date_negatives_picked_up: Some("2026-12-29".to_string()),
+            ..lab_return("2026-12-27")
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        message(err),
+        "This roll's negatives are marked as not being collected. Change that in the app."
+    );
+    assert_eq!(lab_record(&db, roll).await, before);
+}
+
+#[tokio::test]
+async fn record_return_treats_a_blank_pickup_as_omitted() {
+    let db = common::test_db().await;
+    let roll = dropped_off_roll(&db).await;
+    DevelopmentService::record_return(&db, roll, lab_return("2026-12-27"))
+        .await
+        .unwrap();
+    let before = lab_record(&db, roll).await;
+
+    for blank in ["", "   "] {
+        let outcome = DevelopmentService::record_return(
+            &db,
+            roll,
+            LabReturn {
+                date_negatives_picked_up: Some(blank.to_string()),
+                ..lab_return("2026-12-27")
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, SetOutcome::AlreadySet);
+    }
+    assert_eq!(lab_record(&db, roll).await, before);
+}
+
+#[tokio::test]
+async fn record_return_with_a_negative_cost_is_refused_and_writes_nothing() {
+    let db = common::test_db().await;
+    let roll = dropped_off_roll(&db).await;
+
+    let err = DevelopmentService::record_return(
+        &db,
+        roll,
+        LabReturn {
+            cost: Some(-1.0),
+            ..lab_return("2026-12-27")
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert!(matches!(err, DomainError::Validation(_)), "{err:?}");
+    let record = lab_record(&db, roll).await;
+    assert_eq!(record.date_received, None);
+    assert_eq!(record.cost, None);
+}
+
+#[tokio::test]
+async fn record_return_with_a_first_cost_and_a_conflicting_pickup_stores_neither() {
+    let db = common::test_db().await;
+    let roll = dropped_off_roll(&db).await;
+    DevelopmentService::record_return(
+        &db,
+        roll,
+        LabReturn {
+            date_negatives_picked_up: Some("2026-12-29".to_string()),
+            ..lab_return("2026-12-27")
+        },
+    )
+    .await
+    .unwrap();
+
+    let err = DevelopmentService::record_return(
+        &db,
+        roll,
+        LabReturn {
+            cost: Some(9.0),
+            date_negatives_picked_up: Some("2026-12-30".to_string()),
+            ..lab_return("2026-12-27")
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert!(matches!(err, DomainError::Validation(_)), "{err:?}");
+    assert_eq!(lab_record(&db, roll).await.cost, None);
+}
+
+#[tokio::test]
+async fn record_return_with_a_conflicting_cost_leaves_an_unset_received_date_unset() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db).await;
+    DevelopmentService::add_lab_dev(
+        &db,
+        CreateLabDev {
+            cost: Some(10.0),
+            ..new_lab_dev(roll)
+        },
+    )
+    .await
+    .unwrap();
+
+    let err = DevelopmentService::record_return(
+        &db,
+        roll,
+        LabReturn {
+            cost: Some(12.0),
+            ..lab_return("2026-12-27")
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert!(matches!(err, DomainError::Validation(_)), "{err:?}");
+    let record = lab_record(&db, roll).await;
+    assert_eq!(record.date_received, None);
+    assert_eq!(record.cost, Some(10.0));
+}
+
+#[tokio::test]
+async fn drop_off_on_a_roll_that_is_not_finished_succeeds() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db).await;
+    let lab = new_lab(&db).await;
+
+    DevelopmentService::drop_off(&db, drop_off_input(roll, lab))
+        .await
+        .unwrap();
+
+    assert!(lab_record(&db, roll).await.date_dropped_off.is_some());
+}

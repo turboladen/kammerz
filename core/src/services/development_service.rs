@@ -390,14 +390,18 @@ impl DevelopmentService {
             return Err(DomainError::Validation("date: use YYYY-MM-DD".to_string()));
         }
         validate_date_opt("date", &Some(received.clone()))?;
-        let pickup = input.date_negatives_picked_up.map(|d| d.trim().to_string());
+        // A blank pickup date counts as omitted.
+        let pickup = input
+            .date_negatives_picked_up
+            .map(|d| d.trim().to_string())
+            .filter(|d| !d.is_empty());
         validate_date_opt("negatives_picked_up", &pickup)?;
         validate_non_negative_f64("cost", input.cost)?;
 
-        // The read, the comparisons and the write are not wrapped in a
-        // transaction. That is sound because the pool holds a single connection
-        // and the catalog has one writer, so no other write can land between
-        // the checks and the update.
+        // The read, the comparisons and the write are separate statements, not
+        // one transaction. This relies on the catalog having a single writer in
+        // practice; a concurrent write between the checks and the update would
+        // not be detected.
         let existing = Self::get_lab_dev_for_roll(db, roll_id)
             .await?
             .ok_or_else(|| {
@@ -419,6 +423,12 @@ impl DevelopmentService {
             return Err(DomainError::Validation(format!(
                 "This roll's lab cost is already recorded as {stored}. Change it in the app."
             )));
+        }
+        if pickup.is_some() && existing.negatives_not_collecting {
+            return Err(DomainError::Validation(
+                "This roll's negatives are marked as not being collected. Change that in the app."
+                    .to_string(),
+            ));
         }
         let stored_pickup = existing
             .date_negatives_picked_up
