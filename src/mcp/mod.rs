@@ -26,7 +26,7 @@ use crate::config::AppConfig;
 /// The MCP service behind the bearer-token check. Mount it outside the session
 /// layer: it never reads or sets a cookie.
 ///
-/// `token_hash` is the argon2 hash the presented token must verify against.
+/// `token_hash` is the SHA-256 digest the presented token must verify against.
 /// `extra_hosts` adds comma-separated `Host` values to rmcp's loopback
 /// defaults. A request with any other `Host` gets 403.
 pub fn router(db: DatabaseConnection, token_hash: String, extra_hosts: Option<&str>) -> Router {

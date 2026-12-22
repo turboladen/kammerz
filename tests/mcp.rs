@@ -101,7 +101,10 @@ async fn a_request_without_a_token_is_401() {
 #[tokio::test]
 async fn a_request_with_a_wrong_token_is_401() {
     let (app, _db) = mcp_app(TEST_MCP_TOKEN).await;
+    // A well-formed token, so the refusal comes from the digest comparison.
     let wrong = kammerz::auth::mcp_token::generate();
+    assert_eq!(wrong.len(), TEST_MCP_TOKEN.len());
+    assert_ne!(wrong, TEST_MCP_TOKEN);
     let sent = send(
         &app,
         "/mcp",

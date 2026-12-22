@@ -64,9 +64,9 @@ async fn main() {
             std::process::exit(2);
         }
         let token = kammerz::auth::mcp_token::generate();
-        let hash = kammerz::auth::mcp_token::hash(&token).expect("failed to hash token");
+        let hash = kammerz::auth::mcp_token::hash(&token);
         println!("{token}");
-        println!("KAMMERZ_MCP_TOKEN_HASH='{hash}'");
+        println!("KAMMERZ_MCP_TOKEN_HASH={hash}");
         println!(
             "This token is shown once. Put the second line in .env and keep the token for the Claude Desktop config."
         );

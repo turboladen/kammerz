@@ -1,10 +1,17 @@
-//! The single bearer token that guards `/mcp`. Only its argon2 hash is stored.
+//! The single bearer token that guards `/mcp`. Only its SHA-256 digest is
+//! stored.
 
 use argon2::password_hash::rand_core::{OsRng, RngCore};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 
-use super::password;
+// A generated token is 32 random bytes, which is 43 unpadded base64url
+// characters. With 256 bits of entropy it cannot be guessed, so a fast digest
+// protects it as well as a slow password hash would, and an unauthenticated
+// request costs the server almost nothing to refuse.
+const TOKEN_LEN: usize = 43;
 
 /// 32 random bytes as unpadded base64url (43 characters).
 pub fn generate() -> String {
@@ -13,21 +20,47 @@ pub fn generate() -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// Argon2 hash of `token` in PHC format.
-pub fn hash(token: &str) -> Result<String, String> {
-    password::hash_password(token).map_err(|e| e.to_string())
+/// The SHA-256 digest of `token`'s UTF-8 bytes, as 64 lowercase hex
+/// characters.
+pub fn hash(token: &str) -> String {
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
-/// Whether `token` matches `hash`. A malformed hash never matches.
+/// Whether `token` matches `hash`. A token that is not 43 base64url characters
+/// never matches, and neither does a malformed hash.
 pub fn verify(token: &str, hash: &str) -> bool {
-    // `verify_password` logs a message about the login password for a bad
-    // hash, which would mislead here, so reject a malformed hash first.
-    is_well_formed_hash(hash) && password::verify_password(token, hash)
+    if token.len() != TOKEN_LEN
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return false;
+    }
+    let Some(stored) = decode_hex(hash) else {
+        return false;
+    };
+    let presented = Sha256::digest(token.as_bytes());
+    presented.as_slice().ct_eq(&stored).into()
 }
 
-/// Whether `hash` parses as an argon2 PHC string.
+/// Whether `hash` is exactly 64 lowercase hex characters.
 pub fn is_well_formed_hash(hash: &str) -> bool {
-    password::is_valid_hash(hash)
+    hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn decode_hex(hash: &str) -> Option<[u8; 32]> {
+    if !is_well_formed_hash(hash) {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (byte, pair) in out.iter_mut().zip(hash.as_bytes().as_chunks::<2>().0) {
+        let pair = std::str::from_utf8(pair).ok()?;
+        *byte = u8::from_str_radix(pair, 16).ok()?;
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -47,23 +80,54 @@ mod tests {
     }
 
     #[test]
+    fn hash_is_the_lowercase_hex_sha256_digest() {
+        assert_eq!(
+            hash("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
     fn a_generated_token_verifies_against_its_hash() {
         let token = generate();
-        let h = hash(&token).unwrap();
+        let h = hash(&token);
         assert!(is_well_formed_hash(&h));
         assert!(verify(&token, &h));
     }
 
     #[test]
     fn a_different_token_does_not_verify() {
-        let h = hash(&generate()).unwrap();
+        let h = hash(&generate());
         assert!(!verify(&generate(), &h));
     }
 
     #[test]
+    fn verify_rejects_a_token_of_the_wrong_length_without_hashing() {
+        let long = "a".repeat(44);
+        assert!(!verify(&long, &hash(&long)));
+        let huge = "a".repeat(10_000);
+        assert!(!verify(&huge, &hash(&huge)));
+    }
+
+    #[test]
+    fn verify_rejects_a_token_with_a_character_outside_base64url() {
+        let token = format!("{}+", &generate()[..42]);
+        assert_eq!(token.len(), 43);
+        assert!(!verify(&token, &hash(&token)));
+        let token = format!("{}é", &generate()[..41]);
+        assert_eq!(token.len(), 43);
+        assert!(!verify(&token, &hash(&token)));
+    }
+
+    #[test]
     fn verify_is_false_for_a_malformed_hash() {
-        assert!(!verify("token", "not-a-hash"));
-        assert!(!verify("token", ""));
+        let token = generate();
+        let upper = hash(&token).to_uppercase();
+        assert!(!verify(&token, &upper));
+        assert!(!verify(&token, "not-a-hash"));
+        assert!(!verify(&token, ""));
+        assert!(!is_well_formed_hash(&upper));
+        assert!(!is_well_formed_hash(&hash(&token)[..63]));
         assert!(!is_well_formed_hash("=19=19456,t=2,p=1"));
     }
 }

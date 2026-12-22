@@ -28,17 +28,10 @@ pub(crate) async fn require_mcp_token(
     let Some(token) = bearer_token(&req) else {
         return unauthorized("missing Authorization: Bearer <token>");
     };
-    // argon2 is deliberately slow, so it runs off the async runtime.
-    let token = token.to_string();
-    let verified =
-        tokio::task::spawn_blocking(move || mcp_token::verify(&token, &token_hash)).await;
-    match verified {
-        Ok(true) => next.run(req).await,
-        Ok(false) => unauthorized("invalid token"),
-        Err(err) => {
-            tracing::error!(?err, "MCP token verification task failed");
-            error_response(StatusCode::INTERNAL_SERVER_ERROR, "authentication failed")
-        }
+    if mcp_token::verify(token, &token_hash) {
+        next.run(req).await
+    } else {
+        unauthorized("invalid token")
     }
 }
 

@@ -128,16 +128,13 @@ pub async fn json_body<T: DeserializeOwned>(response: Response) -> T {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-/// The bearer token the MCP tests present.
-pub const TEST_MCP_TOKEN: &str = "kammerz-test-mcp-token";
+/// The bearer token the MCP tests present: 43 unpadded base64url characters,
+/// the shape `kammerz mcp-token` generates.
+pub const TEST_MCP_TOKEN: &str = "kammerzTestMcpToken_0123456789-abcdefghijkl";
 
-// argon2 is slow on purpose, so the test token is hashed once per test binary.
-static TEST_MCP_TOKEN_HASH: std::sync::LazyLock<String> =
-    std::sync::LazyLock::new(|| kammerz::auth::mcp_token::hash(TEST_MCP_TOKEN).unwrap());
-
-/// The argon2 hash of [`TEST_MCP_TOKEN`].
+/// The digest of [`TEST_MCP_TOKEN`].
 pub fn test_mcp_token_hash() -> String {
-    TEST_MCP_TOKEN_HASH.clone()
+    kammerz::auth::mcp_token::hash(TEST_MCP_TOKEN)
 }
 
 /// The MCP router nested at `/mcp`, guarded by `token`, over a fresh in-memory
@@ -152,11 +149,7 @@ pub async fn mcp_app_with_hosts(
     extra_hosts: Option<&str>,
 ) -> (axum::Router, sea_orm::DatabaseConnection) {
     let db = kammerz_core::db::init("sqlite::memory:").await.unwrap();
-    let hash = if token == TEST_MCP_TOKEN {
-        test_mcp_token_hash()
-    } else {
-        kammerz::auth::mcp_token::hash(token).unwrap()
-    };
+    let hash = kammerz::auth::mcp_token::hash(token);
     let router =
         axum::Router::new().nest("/mcp", kammerz::mcp::router(db.clone(), hash, extra_hosts));
     (router, db)
