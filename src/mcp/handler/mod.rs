@@ -34,6 +34,7 @@ macro_rules! tool_input {
 }
 
 mod info;
+mod lab;
 mod reads;
 mod rolls;
 mod shots;
@@ -57,6 +58,7 @@ pub(crate) static TOOL_ROUTER: LazyLock<ToolRouter<KammerzMcp>> = LazyLock::new(
         + KammerzMcp::reads_router()
         + KammerzMcp::shots_router()
         + KammerzMcp::rolls_router()
+        + KammerzMcp::lab_router()
 });
 
 /// The server's local date, which is the one an omitted date stands for.

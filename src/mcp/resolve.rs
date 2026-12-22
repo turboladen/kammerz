@@ -151,7 +151,6 @@ pub(crate) async fn lens(db: &DatabaseConnection, name: &str) -> DomainResult<le
     pick("lens", name, &candidates).cloned()
 }
 
-// The lab resolver below has no caller until the development tools exist.
 /// The film stock `name` refers to.
 pub(crate) async fn film_stock(
     db: &DatabaseConnection,
@@ -169,7 +168,6 @@ pub(crate) async fn film_stock(
 }
 
 /// The lab `name` refers to.
-#[allow(dead_code)]
 pub(crate) async fn lab(db: &DatabaseConnection, name: &str) -> DomainResult<lab::Model> {
     let candidates: Vec<(lab::Model, String)> = LabService::list_all(db)
         .await?

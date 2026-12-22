@@ -20,6 +20,7 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, Qu
 // edit here as well.
 const EXPECTED_TOOLS: &[&str] = &[
     "archive_roll",
+    "drop_off_at_lab",
     "finish_roll",
     "get_overview",
     "get_roll",
@@ -29,6 +30,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "list_lenses",
     "load_roll",
     "log_shot",
+    "record_lab_return",
     "record_post_processing",
     "record_scan",
     "search",
@@ -1118,5 +1120,257 @@ async fn archive_roll_keeps_the_stored_location_and_reports_it() {
     assert_eq!(
         roll_columns(&db, roll).await.archive_location.as_deref(),
         Some("Binder A")
+    );
+}
+
+async fn new_lab(db: &DatabaseConnection, name: &str) -> i32 {
+    entity::lab::ActiveModel {
+        name: Set(name.into()),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap()
+    .id
+}
+
+async fn lab_record(db: &DatabaseConnection, roll: i32) -> entity::development_lab::Model {
+    kammerz_core::services::development_service::DevelopmentService::get_lab_dev_for_roll(db, roll)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn drop_off_at_lab_moves_the_badge_to_developing() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
+    let lab = new_lab(&db, "Horn Photo").await;
+    new_lab(&db, "Other Lab").await;
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "drop_off_at_lab",
+        json!({
+            "roll": "A-1",
+            "lab": "horn photo",
+            "date": "2026-12-21",
+            "expected_ready": "2026-12-28",
+        }),
+    )
+    .await;
+
+    assert_eq!(reply["roll"], "A-1");
+    assert_eq!(reply["lab"], "Horn Photo");
+    assert_eq!(reply["dropped_off"]["date"], "2026-12-21");
+    assert_eq!(reply["dropped_off"]["weekday"], "Monday");
+    assert_eq!(reply["expected_ready"]["date"], "2026-12-28");
+    assert_eq!(reply["expected_ready"]["weekday"], "Monday");
+    assert_eq!(reply["badge"], "Developing");
+    let record = lab_record(&db, roll).await;
+    assert_eq!(record.lab_id, Some(lab));
+    assert_eq!(record.date_dropped_off.as_deref(), Some("2026-12-21"));
+    assert_eq!(record.date_expected.as_deref(), Some("2026-12-28"));
+}
+
+#[tokio::test]
+async fn drop_off_at_lab_defaults_the_date_to_today_and_leaves_expected_out() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
+    new_lab(&db, "Horn Photo").await;
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "drop_off_at_lab",
+        json!({ "roll": "A-1", "lab": "Horn Photo" }),
+    )
+    .await;
+
+    let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+    assert_eq!(reply["dropped_off"]["date"], today.as_str());
+    assert!(reply["expected_ready"].is_null(), "{reply}");
+}
+
+#[tokio::test]
+async fn drop_off_at_lab_with_an_unknown_lab_lists_the_labs_and_writes_nothing() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
+    new_lab(&db, "Horn Photo").await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "drop_off_at_lab",
+        json!({ "roll": "A-1", "lab": "Nowhere" }),
+    )
+    .await;
+
+    assert!(message.contains("Horn Photo"), "{message}");
+    assert!(
+        kammerz_core::services::development_service::DevelopmentService::get_lab_dev_for_roll(
+            &db, roll
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+}
+
+#[tokio::test]
+async fn drop_off_at_lab_with_an_ambiguous_lab_lists_both_and_writes_nothing() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
+    new_lab(&db, "Horn Photo").await;
+    new_lab(&db, "Horn Imaging").await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "drop_off_at_lab",
+        json!({ "roll": "A-1", "lab": "horn" }),
+    )
+    .await;
+
+    assert!(message.contains("Horn Photo"), "{message}");
+    assert!(message.contains("Horn Imaging"), "{message}");
+    assert!(
+        kammerz_core::services::development_service::DevelopmentService::get_lab_dev_for_roll(
+            &db, roll
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+}
+
+#[tokio::test]
+async fn drop_off_at_lab_twice_is_refused() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
+    new_lab(&db, "Horn Photo").await;
+    let args = json!({ "roll": "A-1", "lab": "Horn Photo", "date": "2026-12-21" });
+    mcp_call(&app, TEST_MCP_TOKEN, "drop_off_at_lab", args.clone()).await;
+
+    let message = common::mcp_call_err(&app, TEST_MCP_TOKEN, "drop_off_at_lab", args).await;
+
+    assert!(
+        message.contains("This roll already has a lab development record."),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn record_lab_return_moves_the_badge_to_to_scan() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
+    new_lab(&db, "Horn Photo").await;
+    mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "drop_off_at_lab",
+        json!({ "roll": "A-1", "lab": "Horn Photo", "date": "2026-12-21", "expected_ready": "2026-12-28" }),
+    )
+    .await;
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "record_lab_return",
+        json!({ "roll": "A-1", "date": "2026-12-27", "cost": 14.5 }),
+    )
+    .await;
+
+    assert_eq!(reply["roll"], "A-1");
+    assert_eq!(reply["lab"], "Horn Photo");
+    assert_eq!(reply["received"]["date"], "2026-12-27");
+    assert_eq!(reply["cost"], 14.5);
+    assert!(reply["negatives_picked_up"].is_null(), "{reply}");
+    assert_eq!(reply["already_set"], false);
+    assert_eq!(reply["badge"], "To scan");
+    let record = lab_record(&db, roll).await;
+    assert_eq!(record.date_received.as_deref(), Some("2026-12-27"));
+    assert_eq!(record.date_expected.as_deref(), Some("2026-12-28"));
+    assert_eq!(record.cost, Some(14.5));
+
+    let again = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "record_lab_return",
+        json!({ "roll": "A-1", "date": "2026-12-27", "cost": 14.5 }),
+    )
+    .await;
+    assert_eq!(again["already_set"], true);
+}
+
+#[tokio::test]
+async fn record_lab_return_reports_what_is_stored_not_what_was_sent() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
+    new_lab(&db, "Horn Photo").await;
+    mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "drop_off_at_lab",
+        json!({ "roll": "A-1", "lab": "Horn Photo", "date": "2026-12-21" }),
+    )
+    .await;
+    mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "record_lab_return",
+        json!({ "roll": "A-1", "date": "2026-12-27", "cost": 10.0, "negatives_picked_up": "2026-12-29" }),
+    )
+    .await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "record_lab_return",
+        json!({ "roll": "A-1", "date": "2026-12-27", "cost": 12.0 }),
+    )
+    .await;
+    assert!(
+        message.contains("This roll's lab cost is already recorded as 10. Change it in the app."),
+        "{message}"
+    );
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "record_lab_return",
+        json!({ "roll": "A-1", "date": "2026-12-27" }),
+    )
+    .await;
+    assert_eq!(reply["already_set"], true);
+    assert_eq!(reply["cost"], 10.0);
+    assert_eq!(reply["negatives_picked_up"]["date"], "2026-12-29");
+}
+
+#[tokio::test]
+async fn record_lab_return_without_a_drop_off_is_refused() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "record_lab_return",
+        json!({ "roll": "A-1", "date": "2026-12-27" }),
+    )
+    .await;
+
+    assert!(
+        message.contains("This roll has no lab development record. Record the drop-off first."),
+        "{message}"
     );
 }

@@ -7,13 +7,32 @@ use ::entity::development_self::{self, Entity as DevelopmentSelf};
 use ::entity::film_stock::FilmStockType;
 
 use crate::activity::{ActivitySignals, derive};
-use crate::error::{DomainResult, OptionExt};
+use crate::error::{DomainError, DomainResult, OptionExt};
 use crate::friendly::{Op, friendly_txn_err};
 use crate::inputs::{CreateLabDev, UpdateLabDev};
 use crate::patch::{now_string, trim_opt};
 use crate::services::roll_event_service::RollEventService;
+use crate::services::roll_service::SetOutcome;
 use crate::validate::{validate_date_opt, validate_non_negative_f64};
 use ::entity::roll_event::{RefKind, RollEventType};
+
+/// What dropping a roll off at a lab records.
+#[derive(Debug, Default)]
+pub struct DropOff {
+    pub roll_id: i32,
+    pub lab_id: i32,
+    pub date_dropped_off: String,
+    pub date_expected: Option<String>,
+}
+
+/// What the lab's return of a roll records. Each field that is `None` is left
+/// as it is.
+#[derive(Debug, Default)]
+pub struct LabReturn {
+    pub date_received: String,
+    pub cost: Option<f64>,
+    pub date_negatives_picked_up: Option<String>,
+}
 
 /// The server-derived activity summary (`badge`, `group_key`) for a dev-list row
 /// (ADR-0013), so the developments UI renders the same phase Badge as every other
@@ -316,6 +335,122 @@ impl DevelopmentService {
             .await
             .map_err(|e| friendly_txn_err("lab development", Op::Write, e))?;
         Ok(id)
+    }
+
+    /// Creates the roll's lab development record and returns its id.
+    ///
+    /// # Errors
+    ///
+    /// `DomainError::Validation` for a roll that already has a lab development
+    /// record or a self development record, for a bad date, and for an unknown
+    /// roll or lab. `DomainError::Database` for any other failure.
+    pub async fn drop_off(db: &DatabaseConnection, input: DropOff) -> DomainResult<i32> {
+        if Self::get_lab_dev_for_roll(db, input.roll_id)
+            .await?
+            .is_some()
+        {
+            return Err(DomainError::Validation(
+                "This roll already has a lab development record.".to_string(),
+            ));
+        }
+        Self::add_lab_dev(
+            db,
+            CreateLabDev {
+                roll_id: input.roll_id,
+                lab_id: Some(input.lab_id),
+                date_dropped_off: Some(input.date_dropped_off),
+                date_expected: input.date_expected,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    /// Records the lab's return on the roll's lab development record. The
+    /// received date, the cost and the pickup date are each set once: a value
+    /// that is already stored and differs from the one given refuses the whole
+    /// call before anything is written. A value equal to the stored one needs
+    /// no write. Nothing the caller left out is altered.
+    ///
+    /// Returns [`SetOutcome::AlreadySet`] only when nothing needed writing.
+    ///
+    /// # Errors
+    ///
+    /// `DomainError::Validation` for a date that is not `YYYY-MM-DD`, a negative
+    /// cost, a roll with no lab development record, and a value that conflicts
+    /// with the stored one (the message names the stored value).
+    /// `DomainError::Database` for any other failure.
+    pub async fn record_return(
+        db: &DatabaseConnection,
+        roll_id: i32,
+        input: LabReturn,
+    ) -> DomainResult<SetOutcome> {
+        let received = input.date_received.trim().to_string();
+        if received.is_empty() {
+            return Err(DomainError::Validation("date: use YYYY-MM-DD".to_string()));
+        }
+        validate_date_opt("date", &Some(received.clone()))?;
+        let pickup = input.date_negatives_picked_up.map(|d| d.trim().to_string());
+        validate_date_opt("negatives_picked_up", &pickup)?;
+        validate_non_negative_f64("cost", input.cost)?;
+
+        // The read, the comparisons and the write are not wrapped in a
+        // transaction. That is sound because the pool holds a single connection
+        // and the catalog has one writer, so no other write can land between
+        // the checks and the update.
+        let existing = Self::get_lab_dev_for_roll(db, roll_id)
+            .await?
+            .ok_or_else(|| {
+                DomainError::Validation(
+                    "This roll has no lab development record. Record the drop-off first."
+                        .to_string(),
+                )
+            })?;
+
+        let stored_received = existing.date_received.as_deref().filter(|d| !d.is_empty());
+        if let Some(stored) = stored_received.filter(|stored| *stored != received) {
+            return Err(DomainError::Validation(format!(
+                "This roll was already received from the lab on {stored}. Change it in the app."
+            )));
+        }
+        if let (Some(stored), Some(given)) = (existing.cost, input.cost)
+            && stored != given
+        {
+            return Err(DomainError::Validation(format!(
+                "This roll's lab cost is already recorded as {stored}. Change it in the app."
+            )));
+        }
+        let stored_pickup = existing
+            .date_negatives_picked_up
+            .as_deref()
+            .filter(|d| !d.is_empty());
+        if let (Some(stored), Some(given)) = (stored_pickup, pickup.as_deref())
+            && stored != given
+        {
+            return Err(DomainError::Validation(format!(
+                "This roll's negatives were already picked up on {stored}. Change it in the app."
+            )));
+        }
+
+        let mut update = UpdateLabDev::default();
+        let mut write = false;
+        if stored_received.is_none() {
+            update.date_received = Some(Some(received));
+            write = true;
+        }
+        if existing.cost.is_none() && input.cost.is_some() {
+            update.cost = Some(input.cost);
+            write = true;
+        }
+        if stored_pickup.is_none() && pickup.is_some() {
+            update.date_negatives_picked_up = Some(pickup);
+            write = true;
+        }
+        if !write {
+            return Ok(SetOutcome::AlreadySet);
+        }
+        Self::edit_lab_dev(db, existing.id, update).await?;
+        Ok(SetOutcome::Written)
     }
 
     /// Applies a partial update to the lab development with `id` and records an

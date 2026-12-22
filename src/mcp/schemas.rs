@@ -112,3 +112,31 @@ pub(crate) struct ArchiveRollArgs {
     /// Where the roll is stored, such as `Binder 3`. Recorded only when the roll has no location.
     pub location: Option<String>,
 }
+
+/// The input of the `drop_off_at_lab` tool.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DropOffArgs {
+    /// The roll's label, such as `2026-014`.
+    pub roll: String,
+    /// The lab's name, such as `Horn Photo`.
+    pub lab: String,
+    /// The drop-off date as `YYYY-MM-DD`. Leave it out for today.
+    pub date: Option<String>,
+    /// When the lab expects the negatives to be ready, as `YYYY-MM-DD`.
+    pub expected_ready: Option<String>,
+}
+
+/// The input of the `record_lab_return` tool.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LabReturnArgs {
+    /// The roll's label, such as `2026-014`.
+    pub roll: String,
+    /// The date the lab returned the roll as `YYYY-MM-DD`. Leave it out for today.
+    pub date: Option<String>,
+    /// What the lab charged.
+    pub cost: Option<f64>,
+    /// The date the negatives were picked up, as `YYYY-MM-DD`.
+    pub negatives_picked_up: Option<String>,
+}
