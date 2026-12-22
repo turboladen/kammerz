@@ -126,3 +126,27 @@ async fn delete_shot_missing_id_is_not_found() {
         "{err:?}"
     );
 }
+
+#[tokio::test]
+async fn last_frame_by_roll_uses_the_shot_list_order() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db).await;
+    let empty = RollService::create_roll(
+        &db,
+        CreateRoll {
+            roll_id: "R2".to_string(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    for frame in ["10", "2", "9"] {
+        ShotService::create_shot(&db, new_shot(roll, frame))
+            .await
+            .unwrap();
+    }
+    let last = ShotService::last_frame_by_roll(&db).await.unwrap();
+    // Frames order numerically, so "10" follows "9".
+    assert_eq!(last.get(&roll).map(String::as_str), Some("10"));
+    assert!(!last.contains_key(&empty));
+}

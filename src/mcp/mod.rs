@@ -9,6 +9,7 @@
 mod auth;
 mod error;
 mod handler;
+mod resolve;
 mod schemas;
 mod view;
 

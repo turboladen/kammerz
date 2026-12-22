@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use sea_orm::*;
 
 use crate::error::{DbOptionExt, DomainResult, OptionExt};
@@ -217,6 +219,30 @@ impl ShotService {
         ))
         .all(db)
         .await
+    }
+
+    /// The frame number of each roll's last shot, keyed by roll id, in the order
+    /// [`Self::list_for_roll`] uses. A roll without shots has no entry.
+    pub async fn last_frame_by_roll(
+        db: &DatabaseConnection,
+    ) -> Result<HashMap<i32, String>, DbErr> {
+        #[derive(Debug, FromQueryResult)]
+        struct FrameRow {
+            roll_id: i32,
+            frame_number: String,
+        }
+        let rows = FrameRow::find_by_statement(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT roll_id, frame_number FROM shots \
+             ORDER BY roll_id, CAST(frame_number AS INTEGER), frame_number, id",
+        ))
+        .all(db)
+        .await?;
+        // Later rows overwrite earlier ones, which leaves the last shot of each roll.
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.roll_id, r.frame_number))
+            .collect())
     }
 
     pub async fn get_by_id(db: &DatabaseConnection, id: i32) -> Result<Option<shot::Model>, DbErr> {

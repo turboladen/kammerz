@@ -8,3 +8,19 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NoInput {}
+
+/// The input of a tool that names one roll.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RollInput {
+    /// The roll's label, such as `2026-014`. Case and surrounding spaces are ignored.
+    pub roll: String,
+}
+
+/// The input of the `search` tool.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SearchInput {
+    /// The text to look for in cameras, lenses, film stocks, rolls, shots and labs.
+    pub query: String,
+}

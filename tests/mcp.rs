@@ -12,10 +12,22 @@ use tower::ServiceExt;
 
 use common::{TEST_MCP_TOKEN, mcp_app, mcp_app_with_hosts, mcp_call};
 use kammerz::config::AppConfig;
+use kammerz_core::inputs::{CreateRoll, CreateShot};
+use kammerz_core::services::{roll_service::RollService, shot_service::ShotService};
+use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Set};
 
 // The tool list is pinned so that adding or renaming a tool is a deliberate
 // edit here as well.
-const EXPECTED_TOOLS: &[&str] = &["server_info"];
+const EXPECTED_TOOLS: &[&str] = &[
+    "get_overview",
+    "get_roll",
+    "list_cameras",
+    "list_film_stocks",
+    "list_labs",
+    "list_lenses",
+    "search",
+    "server_info",
+];
 
 struct Sent {
     status: StatusCode,
@@ -246,4 +258,206 @@ async fn server_info_refuses_an_unknown_argument() {
         common::mcp_call_err(&app, TEST_MCP_TOKEN, "server_info", json!({ "bogus": 1 })).await;
     assert!(message.contains("server_info"), "{message}");
     assert!(message.contains("bogus"), "{message}");
+}
+
+// --- Read tools ---
+
+async fn mount_id(db: &DatabaseConnection) -> i32 {
+    entity::lens_mount::Entity::find()
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap()
+        .id
+}
+
+async fn new_camera(
+    db: &DatabaseConnection,
+    brand: &str,
+    model: &str,
+    serial: Option<&str>,
+    created: &str,
+) -> i32 {
+    entity::camera::ActiveModel {
+        brand: Set(brand.into()),
+        model: Set(model.into()),
+        format: Set(entity::camera::CameraFormat::ThirtyFiveMm),
+        lens_mount_id: Set(mount_id(db).await),
+        serial_number: Set(serial.map(Into::into)),
+        created_at: Set(created.into()),
+        updated_at: Set(created.into()),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap()
+    .id
+}
+
+async fn new_roll(db: &DatabaseConnection, label: &str, loaded: Option<&str>) -> i32 {
+    RollService::create_roll(
+        db,
+        CreateRoll {
+            roll_id: label.into(),
+            date_loaded: loaded.map(Into::into),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+}
+
+async fn new_shot(db: &DatabaseConnection, roll: i32, frame: &str) -> i32 {
+    ShotService::create_shot(
+        db,
+        CreateShot {
+            roll_id: roll,
+            frame_number: frame.into(),
+            aperture: None,
+            shutter_speed: None,
+            date: None,
+            time: None,
+            location: None,
+            gps_lat: None,
+            gps_lon: None,
+            notes: None,
+            lens_ids: None,
+        },
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn get_overview_lists_only_rolls_that_are_not_done() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    new_roll(&db, "OPEN-1", Some("2026-12-01")).await;
+    // Archived with no location is "archive N/A": every activity resolved.
+    let done = new_roll(&db, "DONE-1", Some("2026-01-01")).await;
+    new_shot(&db, done, "1").await;
+    let patch = kammerz_core::inputs::UpdateRoll {
+        date_finished: Some(Some("2026-01-02".into())),
+        date_scanned: Some(Some("2026-01-03".into())),
+        date_post_processed: Some(Some("2026-01-04".into())),
+        archive_na: Some(true),
+        ..Default::default()
+    };
+    RollService::update_roll(&db, done, patch).await.unwrap();
+    kammerz_core::services::development_service::DevelopmentService::add_lab_dev(
+        &db,
+        kammerz_core::inputs::CreateLabDev {
+            roll_id: done,
+            date_received: Some("2026-01-02".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    let overview = mcp_call(&app, TEST_MCP_TOKEN, "get_overview", json!({})).await;
+    let labels: Vec<&str> = overview["rolls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["roll"].as_str().unwrap())
+        .collect();
+    assert!(labels.contains(&"OPEN-1"), "{overview}");
+    assert!(!labels.contains(&"DONE-1"), "{overview}");
+    assert_eq!(
+        overview["today"]["date"],
+        Local::now().date_naive().format("%Y-%m-%d").to_string()
+    );
+}
+
+#[tokio::test]
+async fn get_overview_reports_shot_count_and_last_frame() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let roll = new_roll(&db, "CNT-1", Some("2026-12-01")).await;
+    for frame in ["10", "2", "9"] {
+        new_shot(&db, roll, frame).await;
+    }
+    new_roll(&db, "CNT-2", Some("2026-12-02")).await;
+
+    let overview = mcp_call(&app, TEST_MCP_TOKEN, "get_overview", json!({})).await;
+    let rolls = overview["rolls"].as_array().unwrap();
+    let find = |label: &str| rolls.iter().find(|r| r["roll"] == label).unwrap();
+    assert_eq!(find("CNT-1")["shot_count"], 3);
+    assert_eq!(find("CNT-1")["last_frame"], "10");
+    assert_eq!(find("CNT-2")["shot_count"], 0);
+    assert!(find("CNT-2")["last_frame"].is_null());
+}
+
+#[tokio::test]
+async fn get_roll_unknown_label_lists_nothing_and_errors() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    new_roll(&db, "KNOWN-1", Some("2026-12-01")).await;
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "get_roll",
+        json!({ "roll": "missing" }),
+    )
+    .await;
+    assert!(
+        message.starts_with("No roll is labeled \"missing\". Rolls not yet done:"),
+        "{message}"
+    );
+    assert!(message.contains("KNOWN-1"), "{message}");
+}
+
+#[tokio::test]
+async fn get_roll_shows_dates_with_weekdays() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let roll = new_roll(&db, "DAY-1", Some("2026-12-21")).await;
+    new_shot(&db, roll, "1").await;
+
+    let detail = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "get_roll",
+        json!({ "roll": " day-1 " }),
+    )
+    .await;
+    assert_eq!(detail["roll"]["roll"], "DAY-1");
+    assert_eq!(detail["roll"]["loaded"]["date"], "2026-12-21");
+    assert_eq!(detail["roll"]["loaded"]["weekday"], "Monday");
+    assert_eq!(detail["shots"][0]["frame"], "1");
+    assert!(detail["development"].is_null());
+}
+
+#[tokio::test]
+async fn list_cameras_disambiguates_duplicates() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    new_camera(&db, "Zeiss", "Ikon Dup", Some("A1"), "2026-01-01").await;
+    new_camera(&db, "Zeiss", "Ikon Dup", None, "2026-01-02").await;
+
+    let cameras = mcp_call(&app, TEST_MCP_TOKEN, "list_cameras", json!({})).await;
+    let labels: Vec<&str> = cameras
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["label"].as_str().unwrap())
+        .collect();
+    assert!(labels.contains(&"Zeiss Ikon Dup (S/N A1)"), "{labels:?}");
+    assert!(labels.contains(&"Zeiss Ikon Dup (Copy 1)"), "{labels:?}");
+    assert_eq!(cameras[0]["sold"], false);
+}
+
+#[tokio::test]
+async fn the_simple_lists_and_search_answer() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    new_roll(&db, "FIND-ME-1", Some("2026-12-01")).await;
+    for tool in ["list_lenses", "list_film_stocks", "list_labs"] {
+        let list = mcp_call(&app, TEST_MCP_TOKEN, tool, json!({})).await;
+        assert!(list.is_array(), "{tool}: {list}");
+    }
+    let found = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "search",
+        json!({ "query": "FIND-ME" }),
+    )
+    .await;
+    assert_eq!(found["rolls"][0]["roll"], "FIND-ME-1");
+    assert!(found["rolls"][0]["badge"].is_string());
 }
