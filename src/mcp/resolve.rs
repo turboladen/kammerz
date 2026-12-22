@@ -151,10 +151,8 @@ pub(crate) async fn lens(db: &DatabaseConnection, name: &str) -> DomainResult<le
     pick("lens", name, &candidates).cloned()
 }
 
-// The roll tools are the callers of the two name resolvers below; until they
-// exist the functions have none.
+// The lab resolver below has no caller until the development tools exist.
 /// The film stock `name` refers to.
-#[allow(dead_code)]
 pub(crate) async fn film_stock(
     db: &DatabaseConnection,
     name: &str,

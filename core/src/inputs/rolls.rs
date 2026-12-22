@@ -65,3 +65,21 @@ pub struct UpdateRoll {
     #[serde(deserialize_with = "double_option")]
     pub notes: Option<Option<String>>,
 }
+
+/// What a caller knows when loading a roll into a camera.
+///
+/// An omitted label takes the next suggested one, an omitted date takes
+/// today's date, and an omitted frame count takes the film stock's exposure
+/// count when that is more than one. An omitted lens takes the camera's fixed
+/// lens, else the camera's default lens.
+#[derive(Debug, Default)]
+pub struct LoadRoll {
+    pub camera_id: i32,
+    pub film_stock_id: i32,
+    pub lens_id: Option<i32>,
+    /// The date the roll was loaded, `YYYY-MM-DD`.
+    pub date: Option<String>,
+    pub label: Option<String>,
+    pub frame_count: Option<i32>,
+    pub notes: Option<String>,
+}

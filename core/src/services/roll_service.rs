@@ -2,13 +2,17 @@ use sea_orm::*;
 use serde::Serialize;
 
 use crate::activity::{ActivitySignals, RollActivity, SHOOTING_GROUP_KEY, derive};
+use crate::error::DomainError;
 use crate::error::{DomainResult, OptionExt};
 use crate::friendly::{Op, friendly_txn_err};
-use crate::inputs::{CreateRoll, UpdateRoll};
-use crate::patch::{now_string, trim_opt};
+use crate::inputs::{CreateRoll, LoadRoll, UpdateRoll};
+use crate::patch::{now_string, today_string, trim_opt};
+use crate::services::camera_service::{CameraService, FIXED_LENS_REFUSAL};
+use crate::services::film_stock_service::FilmStockService;
 use crate::services::roll_event_service::RollEventService;
 use crate::services::shot_service::ShotService;
 use crate::validate::{require_nonempty, validate_date_opt, validate_non_negative_i32};
+use ::entity::lens_mount::Entity as LensMount;
 use ::entity::roll::{self, Entity as Roll, PushPull};
 use ::entity::roll_event::RollEventType;
 use ::entity::{development_lab, development_self, shot};
@@ -160,6 +164,66 @@ pub struct ImportShotEntry {
     pub location: Option<String>,
     pub notes: Option<String>,
     pub lens_ids: Option<Vec<i32>>,
+}
+
+/// One of the dates a roll records as it moves through the lifecycle after
+/// shooting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LifecycleDate {
+    Finished,
+    ScanStarted,
+    Scanned,
+    PostProcessingStarted,
+    PostProcessed,
+    Archived,
+}
+
+impl LifecycleDate {
+    /// The phrase the refusal for a conflicting date uses.
+    fn field_label(self) -> &'static str {
+        match self {
+            Self::Finished => "finished",
+            Self::ScanStarted => "scan started",
+            Self::Scanned => "scanned",
+            Self::PostProcessingStarted => "post-processing started",
+            Self::PostProcessed => "post-processed",
+            Self::Archived => "archived",
+        }
+    }
+
+    /// The date the roll already holds for this event.
+    fn existing(self, row: &roll::Model) -> Option<&str> {
+        match self {
+            Self::Finished => row.date_finished.as_deref(),
+            Self::ScanStarted => row.scan_started.as_deref(),
+            Self::Scanned => row.date_scanned.as_deref(),
+            Self::PostProcessingStarted => row.post_processing_started.as_deref(),
+            Self::PostProcessed => row.date_post_processed.as_deref(),
+            Self::Archived => row.date_archived.as_deref(),
+        }
+    }
+
+    /// An update that sets only this event's date.
+    fn into_update(self, date: String) -> UpdateRoll {
+        let mut update = UpdateRoll::default();
+        let slot = Some(Some(date));
+        match self {
+            Self::Finished => update.date_finished = slot,
+            Self::ScanStarted => update.scan_started = slot,
+            Self::Scanned => update.date_scanned = slot,
+            Self::PostProcessingStarted => update.post_processing_started = slot,
+            Self::PostProcessed => update.date_post_processed = slot,
+            Self::Archived => update.date_archived = slot,
+        }
+        update
+    }
+}
+
+/// What [`RollService::set_lifecycle_date`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SetOutcome {
+    Written,
+    AlreadySet,
 }
 
 pub struct RollService;
@@ -553,5 +617,120 @@ impl RollService {
         .await
         .map_err(|e| friendly_txn_err("roll", Op::Write, e))?;
         Ok(())
+    }
+
+    /// Records one lifecycle date on a roll.
+    ///
+    /// The same date again is [`SetOutcome::AlreadySet`] and writes nothing.
+    /// `archive_location` is stored only with [`LifecycleDate::Archived`], and
+    /// only when the roll has no location yet. The order of the lifecycle is
+    /// not enforced.
+    ///
+    /// # Errors
+    ///
+    /// `DomainError::Validation` for a date that is not `YYYY-MM-DD`, for a
+    /// roll marked as not being archived, and for a roll that already has a
+    /// different date for this event (the message names it).
+    /// `DomainError::NotFound` when no roll has `roll_id`.
+    pub async fn set_lifecycle_date(
+        db: &DatabaseConnection,
+        roll_id: i32,
+        which: LifecycleDate,
+        date: &str,
+        archive_location: Option<String>,
+    ) -> DomainResult<SetOutcome> {
+        let date = date.trim();
+        if date.is_empty() {
+            return Err(DomainError::Validation("date: use YYYY-MM-DD".to_string()));
+        }
+        validate_date_opt("date", &Some(date.to_string()))?;
+
+        let row = roll::Entity::find_by_id(roll_id)
+            .one(db)
+            .await?
+            .or_not_found("Roll", roll_id)?;
+        if which == LifecycleDate::Archived && row.archive_na {
+            return Err(DomainError::Validation(format!(
+                "Roll {} is marked as not being archived. Change that in the app.",
+                row.roll_id
+            )));
+        }
+        if let Some(existing) = which.existing(&row).filter(|v| !v.trim().is_empty()) {
+            if existing == date {
+                return Ok(SetOutcome::AlreadySet);
+            }
+            return Err(DomainError::Validation(format!(
+                "Roll {} already has {} {existing}. Change it in the app.",
+                row.roll_id,
+                which.field_label()
+            )));
+        }
+
+        let mut update = which.into_update(date.to_string());
+        let has_location = row
+            .archive_location
+            .as_deref()
+            .is_some_and(|l| !l.trim().is_empty());
+        if which == LifecycleDate::Archived && !has_location {
+            update.archive_location = archive_location.map(Some);
+        }
+        Self::update_roll(db, roll_id, update).await?;
+        Ok(SetOutcome::Written)
+    }
+
+    /// Loads a roll into a camera and returns the new roll's id.
+    ///
+    /// Omitted fields take the defaults described on [`LoadRoll`]. The roll's
+    /// lens is the one named, which on a fixed-lens camera must be its own
+    /// lens; with none named it is the camera's fixed lens, else the camera's
+    /// default lens.
+    ///
+    /// # Errors
+    ///
+    /// `DomainError::NotFound` when the camera or the film stock does not
+    /// exist. `DomainError::Validation` when another lens is named on a
+    /// fixed-lens camera, and for the errors of [`RollService::create_roll`].
+    pub async fn load_roll(db: &DatabaseConnection, input: LoadRoll) -> DomainResult<i32> {
+        let camera = CameraService::get_by_id(db, input.camera_id)
+            .await?
+            .or_not_found("Camera", input.camera_id)?;
+        let stock = FilmStockService::get_by_id(db, input.film_stock_id)
+            .await?
+            .or_not_found("Film stock", input.film_stock_id)?;
+        let mount = LensMount::find_by_id(camera.lens_mount_id).one(db).await?;
+        let fixed_lens = mount
+            .as_ref()
+            .and_then(|m| CameraService::fixed_lens_id(&camera, m));
+
+        let lens_id = match (fixed_lens, input.lens_id) {
+            (Some(fixed), Some(named)) if fixed != named => {
+                return Err(DomainError::Validation(FIXED_LENS_REFUSAL.to_string()));
+            }
+            (Some(fixed), _) => Some(fixed),
+            (None, Some(named)) => Some(named),
+            (None, None) => camera.default_lens_id,
+        };
+        let frame_count = input
+            .frame_count
+            .or(stock.exposure_count.filter(|&count| count > 1));
+        let label = match input.label {
+            Some(label) => label,
+            None => Self::suggest_id(db).await?,
+        };
+
+        Self::create_roll(
+            db,
+            CreateRoll {
+                roll_id: label,
+                camera_id: Some(camera.id),
+                film_stock_id: Some(stock.id),
+                lens_id,
+                frame_count,
+                date_loaded: Some(input.date.unwrap_or_else(today_string)),
+                notes: input.notes,
+                ..Default::default()
+            },
+        )
+        .await
     }
 }

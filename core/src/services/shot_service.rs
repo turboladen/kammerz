@@ -6,7 +6,7 @@ use crate::error::{DbOptionExt, DomainError, DomainResult, OptionExt};
 use crate::friendly::{Op, friendly_txn_err};
 use crate::inputs::{CreateShot, LogShot, LoggedShot, UpdateShot};
 use crate::patch::{now_string, today_string, trim, trim_opt};
-use crate::services::camera_service::CameraService;
+use crate::services::camera_service::{CameraService, FIXED_LENS_REFUSAL};
 use crate::services::roll_event_service::RollEventService;
 use crate::services::roll_service::{RollService, RollWithDetails};
 use crate::validate::{
@@ -477,9 +477,7 @@ impl ShotService {
         if let (Some(fixed), Some(named)) = (fixed, input.lens_id)
             && fixed != named
         {
-            return Err(DomainError::Validation(
-                "This camera has a fixed lens; a shot on it cannot use another lens.".to_string(),
-            ));
+            return Err(DomainError::Validation(FIXED_LENS_REFUSAL.to_string()));
         }
 
         let lens_id = match input.lens_id {

@@ -8,6 +8,10 @@ use ::entity::lens_mount;
 /// The name of the lens mount that marks a camera whose lens cannot be removed.
 pub const FIXED_LENS_MOUNT: &str = "Fixed Lens";
 
+/// The refusal for naming a lens other than a fixed-lens camera's own.
+pub const FIXED_LENS_REFUSAL: &str =
+    "This camera has a fixed lens; a shot on it cannot use another lens.";
+
 pub struct CameraService;
 
 impl CameraService {

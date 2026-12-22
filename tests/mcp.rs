@@ -19,13 +19,18 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, Qu
 // The tool list is pinned so that adding or renaming a tool is a deliberate
 // edit here as well.
 const EXPECTED_TOOLS: &[&str] = &[
+    "archive_roll",
+    "finish_roll",
     "get_overview",
     "get_roll",
     "list_cameras",
     "list_film_stocks",
     "list_labs",
     "list_lenses",
+    "load_roll",
     "log_shot",
+    "record_post_processing",
+    "record_scan",
     "search",
     "server_info",
 ];
@@ -782,4 +787,306 @@ async fn list_cameras_shows_a_fixed_lens_only_on_a_fixed_lens_camera() {
     assert_eq!(by_label("Contax T2")["mount"], "Fixed Lens");
     assert_eq!(by_label("Contax T2")["fixed_lens"], "Zeiss Tessar");
     assert_eq!(by_label("Nikon F3")["fixed_lens"], Value::Null);
+}
+
+// --- roll lifecycle ---
+
+async fn new_stock(db: &DatabaseConnection, name: &str, exposures: Option<i32>) -> String {
+    entity::film_stock::ActiveModel {
+        brand: Set("Testfilm".into()),
+        name: Set(name.into()),
+        format: Set(entity::film_stock::FilmFormat::F135),
+        exposure_count: Set(exposures),
+        stock_type: Set(entity::film_stock::FilmStockType::ColorNegative),
+        created_at: Set("2026-01-01".into()),
+        updated_at: Set("2026-01-01".into()),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap();
+    format!("Testfilm {name}")
+}
+
+async fn roll_count(db: &DatabaseConnection) -> usize {
+    RollService::list_all_with_details(db).await.unwrap().len()
+}
+
+async fn roll_columns(db: &DatabaseConnection, id: i32) -> entity::roll::Model {
+    entity::roll::Entity::find_by_id(id)
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn load_roll_suggests_a_label_and_fills_frame_count_from_the_film_stock() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let stock = new_stock(&db, "Fine 36", Some(36)).await;
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "load_roll",
+        json!({ "camera": "Nikon F3", "film_stock": stock, "date": "2026-12-21" }),
+    )
+    .await;
+
+    let label = RollService::list_all_with_details(&db).await.unwrap()[0]
+        .roll_id
+        .clone();
+    assert_eq!(reply["roll"], label.as_str());
+    assert_eq!(reply["camera"], "Nikon F3");
+    assert_eq!(reply["film_stock"], stock.as_str());
+    assert_eq!(reply["frame_count"], 36);
+    assert_eq!(reply["lens"], Value::Null);
+    assert_eq!(reply["date"]["date"], "2026-12-21");
+    assert_eq!(reply["date"]["weekday"], "Monday");
+    assert!(reply["badge"].is_string(), "{reply}");
+}
+
+#[tokio::test]
+async fn load_roll_with_an_ambiguous_camera_creates_nothing() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    new_camera(&db, "Nikon", "F3", None, "2026-01-02").await;
+    let stock = new_stock(&db, "Fine 36", Some(36)).await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "load_roll",
+        json!({ "camera": "Nikon F3", "film_stock": stock }),
+    )
+    .await;
+
+    assert!(message.contains("more than one camera"), "{message}");
+    assert_eq!(roll_count(&db).await, 0);
+}
+
+#[tokio::test]
+async fn load_roll_names_a_lens_other_than_the_fixed_one_and_is_refused() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let fixed_mount = entity::lens_mount::Entity::find()
+        .filter(entity::lens_mount::Column::Name.eq("Fixed Lens"))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let lens = |mount: i32, model: &str| entity::lens::ActiveModel {
+        brand: Set("Zeiss".into()),
+        model: Set(Some(model.into())),
+        lens_mount_id: Set(mount),
+        created_at: Set("2026-01-01".into()),
+        updated_at: Set("2026-01-01".into()),
+        ..Default::default()
+    };
+    let built_in = lens(fixed_mount, "Tessar").insert(&db).await.unwrap().id;
+    lens(mount_id(&db).await, "Otus").insert(&db).await.unwrap();
+    entity::camera::ActiveModel {
+        brand: Set("Contax".into()),
+        model: Set("T2".into()),
+        format: Set(entity::camera::CameraFormat::ThirtyFiveMm),
+        lens_mount_id: Set(fixed_mount),
+        default_lens_id: Set(Some(built_in)),
+        created_at: Set("2026-01-01".into()),
+        updated_at: Set("2026-01-01".into()),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let stock = new_stock(&db, "Fine 36", Some(36)).await;
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "load_roll",
+        json!({ "camera": "Contax T2", "film_stock": stock, "lens": "Zeiss Otus" }),
+    )
+    .await;
+    assert!(
+        message.contains("This camera has a fixed lens; a shot on it cannot use another lens."),
+        "{message}"
+    );
+    assert_eq!(roll_count(&db).await, 0);
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "load_roll",
+        json!({ "camera": "Contax T2", "film_stock": stock }),
+    )
+    .await;
+    assert_eq!(reply["lens"], "Zeiss Tessar");
+}
+
+#[tokio::test]
+async fn finish_roll_defaults_to_today_and_reports_the_new_badge() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+    let before = mcp_call(&app, TEST_MCP_TOKEN, "get_roll", json!({ "roll": "A-1" })).await;
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "finish_roll",
+        json!({ "roll": "a-1" }),
+    )
+    .await;
+
+    let today = Local::now().date_naive();
+    assert_eq!(reply["roll"], "A-1");
+    assert_eq!(reply["date"]["date"], today.format("%Y-%m-%d").to_string());
+    assert_eq!(reply["date"]["weekday"], today.format("%A").to_string());
+    assert_eq!(reply["already_set"], false);
+    assert_eq!(reply["done"], false);
+    assert_ne!(reply["badge"], before["badge"], "{reply} {before}");
+    assert_eq!(
+        roll_columns(&db, roll).await.date_finished,
+        Some(today.format("%Y-%m-%d").to_string())
+    );
+}
+
+#[tokio::test]
+async fn a_second_finish_roll_with_another_date_is_refused_and_keeps_the_first() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-11-01", None).await;
+    mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "finish_roll",
+        json!({ "roll": "A-1", "date": "2026-12-01" }),
+    )
+    .await;
+
+    let again = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "finish_roll",
+        json!({ "roll": "A-1", "date": "2026-12-01" }),
+    )
+    .await;
+    assert_eq!(again["already_set"], true);
+
+    let message = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "finish_roll",
+        json!({ "roll": "A-1", "date": "2026-12-09" }),
+    )
+    .await;
+    assert!(
+        message.contains("Roll A-1 already has finished 2026-12-01. Change it in the app."),
+        "{message}"
+    );
+    assert_eq!(
+        roll_columns(&db, roll).await.date_finished.as_deref(),
+        Some("2026-12-01")
+    );
+}
+
+#[tokio::test]
+async fn record_scan_requires_an_event() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
+
+    for args in [
+        json!({ "roll": "A-1" }),
+        json!({ "roll": "A-1", "event": "begun" }),
+    ] {
+        let message = common::mcp_call_err(&app, TEST_MCP_TOKEN, "record_scan", args).await;
+        assert!(message.contains("record_scan"), "{message}");
+    }
+    let row = roll_columns(&db, roll).await;
+    assert_eq!(row.scan_started, None);
+    assert_eq!(row.date_scanned, None);
+}
+
+#[tokio::test]
+async fn record_scan_started_then_completed_sets_both_columns() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
+
+    mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "record_scan",
+        json!({ "roll": "A-1", "event": "started", "date": "2026-12-05" }),
+    )
+    .await;
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "record_scan",
+        json!({ "roll": "A-1", "event": "completed", "date": "2026-12-06" }),
+    )
+    .await;
+
+    assert_eq!(reply["date"]["date"], "2026-12-06");
+    let row = roll_columns(&db, roll).await;
+    assert_eq!(row.scan_started.as_deref(), Some("2026-12-05"));
+    assert_eq!(row.date_scanned.as_deref(), Some("2026-12-06"));
+}
+
+#[tokio::test]
+async fn record_post_processing_started_then_completed_sets_both_columns() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
+
+    for (event, date) in [("started", "2026-12-07"), ("completed", "2026-12-08")] {
+        mcp_call(
+            &app,
+            TEST_MCP_TOKEN,
+            "record_post_processing",
+            json!({ "roll": "A-1", "event": event, "date": date }),
+        )
+        .await;
+    }
+
+    let row = roll_columns(&db, roll).await;
+    assert_eq!(row.post_processing_started.as_deref(), Some("2026-12-07"));
+    assert_eq!(row.date_post_processed.as_deref(), Some("2026-12-08"));
+}
+
+#[tokio::test]
+async fn archive_roll_reports_done_in_the_badge_fields() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    let roll = new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
+    for (tool, event, date) in [
+        ("record_scan", "completed", "2026-12-05"),
+        ("record_post_processing", "completed", "2026-12-06"),
+    ] {
+        mcp_call(
+            &app,
+            TEST_MCP_TOKEN,
+            tool,
+            json!({ "roll": "A-1", "event": event, "date": date }),
+        )
+        .await;
+    }
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "archive_roll",
+        json!({ "roll": "A-1", "date": "2026-12-07", "location": "Binder 3" }),
+    )
+    .await;
+
+    assert_eq!(reply["done"], true, "{reply}");
+    assert_eq!(reply["already_set"], false);
+    assert_eq!(reply["date"]["date"], "2026-12-07");
+    let row = roll_columns(&db, roll).await;
+    assert_eq!(row.date_archived.as_deref(), Some("2026-12-07"));
+    assert_eq!(row.archive_location.as_deref(), Some("Binder 3"));
 }

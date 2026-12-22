@@ -51,3 +51,64 @@ pub(crate) struct LogShotArgs {
     pub location: Option<String>,
     pub notes: Option<String>,
 }
+
+/// The input of the `load_roll` tool.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LoadRollArgs {
+    /// The camera the roll goes into, by name.
+    pub camera: String,
+    /// The film stock, by name, such as `Kodak Portra 400`.
+    pub film_stock: String,
+    /// A lens name. Leave it out for the camera's fixed lens, else its default lens.
+    pub lens: Option<String>,
+    /// The date the roll was loaded as `YYYY-MM-DD`. Leave it out for today.
+    pub date: Option<String>,
+    /// The roll's label. Leave it out for the next suggested label.
+    pub label: Option<String>,
+    /// The number of frames. Leave it out to use the film stock's exposure count.
+    pub frame_count: Option<i32>,
+    pub notes: Option<String>,
+}
+
+/// The input of the `finish_roll` tool.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FinishRollArgs {
+    /// The roll's label, such as `2026-014`.
+    pub roll: String,
+    /// The date the last frame was shot as `YYYY-MM-DD`. Leave it out for today.
+    pub date: Option<String>,
+}
+
+/// Whether a step of the lifecycle began or ended.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Event {
+    Started,
+    Completed,
+}
+
+/// The input of the `record_scan` and `record_post_processing` tools.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecordEventArgs {
+    /// The roll's label, such as `2026-014`.
+    pub roll: String,
+    /// `started` when the work began, `completed` when it finished.
+    pub event: Event,
+    /// The date as `YYYY-MM-DD`. Leave it out for today.
+    pub date: Option<String>,
+}
+
+/// The input of the `archive_roll` tool.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ArchiveRollArgs {
+    /// The roll's label, such as `2026-014`.
+    pub roll: String,
+    /// The date as `YYYY-MM-DD`. Leave it out for today.
+    pub date: Option<String>,
+    /// Where the roll is stored, such as `Binder 3`. Recorded only when the roll has no location.
+    pub location: Option<String>,
+}
