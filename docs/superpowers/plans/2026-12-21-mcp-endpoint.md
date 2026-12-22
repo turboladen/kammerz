@@ -329,6 +329,11 @@ The self-development handlers and `delete_lab_dev` keep their logic in the route
 
 ### Task 6: Token, config and the `mcp-token` command
 
+> **Amended during execution:** the token hash is a SHA-256 hex digest compared in constant time,
+> not argon2. `hash` returns `String`, `is_well_formed_hash` checks for 64 hex characters, the
+> `.env` line needs no quotes, and Task 7 verifies inline without a blocking thread. Where the text
+> below says argon2, the spec's Auth section governs.
+
 **Files:**
 
 - Create: `src/auth/mcp_token.rs`

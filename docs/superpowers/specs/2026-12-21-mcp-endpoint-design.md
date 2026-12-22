@@ -122,7 +122,9 @@ cookie.
 **Auth.** One bearer token, because Kammerz has one user and no users table.
 
 - `kammerz mcp-token` generates 32 random bytes, prints the token once, and prints the
-  `KAMMERZ_MCP_TOKEN_HASH=<argon2 hash>` line to put in `.env`. This mirrors `hash-password`.
+  `KAMMERZ_MCP_TOKEN_HASH=<hash>` line to put in `.env`. The hash is the SHA-256 digest of the
+  token in hex. The token has 256 bits of entropy, so a slow password hash adds nothing, and a
+  cheap digest means an unauthenticated request cannot make the server do expensive work.
 - `AppConfig` reads `KAMMERZ_MCP_TOKEN_HASH`. When it is unset, `/mcp` is not mounted at all and
   answers 404. The endpoint is never open, even when the web app runs in LAN-trust mode.
 - The token is accepted only in the `Authorization: Bearer` header. The server keeps having no
