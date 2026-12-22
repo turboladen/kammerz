@@ -9,8 +9,7 @@ use ::entity::lens_mount;
 pub const FIXED_LENS_MOUNT: &str = "Fixed Lens";
 
 /// The refusal for naming a lens other than a fixed-lens camera's own.
-pub const FIXED_LENS_REFUSAL: &str =
-    "This camera has a fixed lens; a shot on it cannot use another lens.";
+pub const FIXED_LENS_REFUSAL: &str = "This camera has a fixed lens; it cannot use another lens.";
 
 pub struct CameraService;
 

@@ -105,7 +105,9 @@ impl KammerzMcp {
         description = "Record that a roll is archived, with where it is stored. Without a date it \
                        uses today. The location is recorded only when the roll has none. A roll \
                        marked as not being archived, or one that already has a different archive \
-                       date, is refused and nothing changes.",
+                       date, is refused and nothing changes. The reply returns the location \
+                       stored on the roll, and a location already on the roll is never \
+                       replaced.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn archive_roll(
@@ -113,16 +115,7 @@ impl KammerzMcp {
         params: Parameters<ArchiveRollArgs>,
     ) -> Result<CallToolResult, McpError> {
         let args = tool_input!(params, "archive_roll");
-        domain_result(
-            record(
-                &self.db,
-                &args.roll,
-                LifecycleDate::Archived,
-                args.date,
-                args.location,
-            )
-            .await,
-        )
+        domain_result(archive_roll(&self.db, args).await)
     }
 }
 
@@ -159,6 +152,20 @@ async fn load_roll(db: &DatabaseConnection, args: LoadRollArgs) -> DomainResult<
         "frame_count": roll.frame_count,
         "badge": roll.activity().badge,
     }))
+}
+
+async fn archive_roll(db: &DatabaseConnection, args: ArchiveRollArgs) -> DomainResult<Value> {
+    let mut reply = record(
+        db,
+        &args.roll,
+        LifecycleDate::Archived,
+        args.date,
+        args.location,
+    )
+    .await?;
+    let roll = resolve::roll_by_label(db, &args.roll).await?;
+    reply["archive_location"] = json!(roll.archive_location);
+    Ok(reply)
 }
 
 /// Records one lifecycle date on the roll `label` names and describes the roll

@@ -510,7 +510,7 @@ async fn load_roll_refuses_another_lens_on_a_fixed_lens_camera() {
 
     assert_eq!(
         validation_message(err),
-        "This camera has a fixed lens; a shot on it cannot use another lens."
+        "This camera has a fixed lens; it cannot use another lens."
     );
     assert_eq!(roll::Entity::find().count(&db).await.unwrap(), 0);
 }

@@ -2,8 +2,7 @@ use sea_orm::*;
 use serde::Serialize;
 
 use crate::activity::{ActivitySignals, RollActivity, SHOOTING_GROUP_KEY, derive};
-use crate::error::DomainError;
-use crate::error::{DomainResult, OptionExt};
+use crate::error::{DomainError, DomainResult, OptionExt};
 use crate::friendly::{Op, friendly_txn_err};
 use crate::inputs::{CreateRoll, LoadRoll, UpdateRoll};
 use crate::patch::{now_string, today_string, trim_opt};
@@ -645,6 +644,10 @@ impl RollService {
         }
         validate_date_opt("date", &Some(date.to_string()))?;
 
+        // The read, the comparison and the write are not wrapped in a
+        // transaction. That is sound because the pool holds a single connection
+        // and the catalog has one writer, so no other write can land between
+        // the check and the update.
         let row = roll::Entity::find_by_id(roll_id)
             .one(db)
             .await?
