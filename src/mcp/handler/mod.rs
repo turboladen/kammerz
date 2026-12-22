@@ -67,9 +67,39 @@ fn today() -> NaiveDate {
 }
 
 /// What the server tells a client about itself when it connects.
-pub(crate) const INSTRUCTIONS: &str = "Kammerz MCP: a film photographer's catalog of cameras, lenses, film stocks and rolls. Call \
-     `server_info` to learn the server version and today's date with its weekday. Every date is \
-     YYYY-MM-DD; when you tell the user a date, say the weekday too.";
+pub(crate) const INSTRUCTIONS: &str = "\
+Kammerz is a film photographer's catalog of cameras, lenses, film stocks, labs and rolls. \
+You record what the owner reports.
+
+Finding things
+- Call `get_overview` before any write. It lists every roll that is not done and `today` with its weekday. \
+Use `get_roll` for one roll's shots and development record. Use `list_cameras`, `list_lenses`, \
+`list_film_stocks`, `list_labs` and `search` to check names. `server_info` checks the connection.
+- Name a roll by its label. Name cameras, lenses, film stocks and labs as the owner says them. \
+Never guess one. When a tool lists candidates, ask the owner which one is meant, then call again.
+
+Dates
+- Every date is YYYY-MM-DD. Work out \"tomorrow\" or \"in a week\" from `today` in \
+`get_overview`, never from your own sense of the date, and say the weekday with a date.
+- Leave a date out to mean today. For `drop_off_at_lab`, `expected_ready` is the date the lab promised.
+
+Writing
+- `log_shot`: pass `counter_reading` as the owner said it. Never subtract one; the tool does. \
+When it refuses a gap, tell the owner which frames would be skipped. Pass `confirm_gap` only after \
+the owner confirms skipping them.
+- `load_roll`, `finish_roll`, `drop_off_at_lab`, `record_lab_return`, `record_scan`, \
+`record_post_processing` and `archive_roll` record facts. `record_scan` and `record_post_processing` \
+need `event`: `started` or `completed`. Ask if the owner did not say which.
+- These tools refuse to replace a value that is already stored. `already_set: true` in a reply \
+means the same value was there and nothing changed.
+- `update_shot` is the only tool that replaces a stored value. Confirm the change with the owner \
+before you call it.
+- A refusal means nothing was written. Report the reason; never retry with other values to get past it.
+- After a write, tell the owner what the reply says was recorded: dates, frame, lens, the roll's badge.
+
+Not available here
+Deleting, clearing or correcting a roll's dates, self-development, and changes to gear or labs \
+happen in the Kammerz app. Tell the owner.";
 
 // The `#[tool_handler]` expansion generates async trait methods that contain no `.await`.
 #[allow(clippy::unused_async_trait_impl)]

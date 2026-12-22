@@ -123,6 +123,40 @@ async fn tool_annotations_mark_only_update_shot_destructive() {
 }
 
 #[tokio::test]
+async fn instructions_name_every_tool() {
+    let (app, _db) = mcp_app(TEST_MCP_TOKEN).await;
+    let initialize = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": { "name": "test", "version": "0" }
+        }
+    });
+    let sent = send(
+        &app,
+        "/mcp",
+        "localhost",
+        Some(&bearer(TEST_MCP_TOKEN)),
+        initialize,
+    )
+    .await;
+    assert_eq!(sent.status, StatusCode::OK, "{}", sent.body);
+    let response: Value = serde_json::from_str(&sent.body).unwrap();
+    let instructions = response["result"]["instructions"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no instructions in {response}"));
+    for tool in EXPECTED_TOOLS {
+        assert!(
+            instructions.contains(tool),
+            "the instructions never mention `{tool}`"
+        );
+    }
+}
+
+#[tokio::test]
 async fn tools_list_matches_expected_tools() {
     let (app, _db) = mcp_app(TEST_MCP_TOKEN).await;
     let sent = send(

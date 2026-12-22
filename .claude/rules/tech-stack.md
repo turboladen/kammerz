@@ -5,6 +5,7 @@
 - **Bun** as package manager and JS runtime
 - **SQLite** via **SeaORM 1.1** (Rust ORM) — typed entities, services, and migrations
 - **tower-sessions** (SQLite-backed) + **argon2** — single-password session auth
+- **rmcp 3.x** — the MCP server at `/mcp` (streamable HTTP, no sessions); root crate only, never `kammerz-core`
 - **rust-embed** — the SvelteKit `frontend/build` is baked into the release binary (SPA fallback in `main.rs`)
 - **Tailwind CSS 4** with `@tailwindcss/vite` plugin and custom dark theme via `@theme`
 - **adapter-static** for SvelteKit (SPA — `ssr = false`, served as static assets by axum)
