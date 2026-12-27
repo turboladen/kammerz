@@ -115,7 +115,7 @@ or sets a cookie.
 - `log_shot` by camera picks the camera's one roll in the shooting phase, including a roll with no
   load date and no shots. A roll assigned to a camera is taken as loaded in it.
 - The last-used lens is the lens of the highest frame, as in the app's shot dialog, not the lens of
-  the shot logged most recently.
+  the shot logged most recently. When that frame has no lens, the roll's default is used.
 - Only `load_roll` checks a new label against existing ones ignoring case. The web app can still
   store two labels that differ only in case, and the tools then refuse both until one is renamed.
 - A phone app is a non-goal, because it would need a public HTTPS endpoint.

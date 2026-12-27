@@ -362,10 +362,11 @@ impl ShotService {
         }
         let shots = Self::list_for_roll(db, roll_id).await?;
         let links = Self::get_lenses_for_roll_shots(db, roll_id).await?;
+        // Only the last shot counts, as in the app's shot dialog: a last shot
+        // without a lens falls through to the roll's default.
         let last_used = shots
-            .iter()
-            .rev()
-            .find_map(|s| links.iter().find(|(shot_id, _)| *shot_id == s.id))
+            .last()
+            .and_then(|s| links.iter().find(|(shot_id, _)| *shot_id == s.id))
             .map(|(_, lens_id)| *lens_id);
         if last_used.is_some() {
             return Ok(last_used);
@@ -639,7 +640,7 @@ impl ShotService {
     ) -> Result<String, DbErr> {
         #[derive(Debug, FromQueryResult)]
         struct MaxRow {
-            max_frame: Option<i32>,
+            max_frame: Option<i64>,
         }
         let row = MaxRow::find_by_statement(Statement::from_sql_and_values(
             db.get_database_backend(),

@@ -9,7 +9,9 @@ pub(crate) fn bare_aperture(value: &str) -> String {
         return trimmed.to_string();
     };
     let rest = rest.strip_prefix('/').unwrap_or(rest).trim_start();
-    if rest.starts_with(|c: char| c.is_ascii_digit()) {
+    // An f-number may start with its decimal point, as in `f/.95`.
+    let digits = rest.strip_prefix('.').unwrap_or(rest);
+    if digits.starts_with(|c: char| c.is_ascii_digit()) {
         rest.to_string()
     } else {
         trimmed.to_string()
@@ -42,6 +44,13 @@ mod tests {
         for spoken in ["f/2.8", "F2.8", "f 2.8", " f/2.8 ", "F/2.8", "2.8"] {
             assert_eq!(bare_aperture(spoken), "2.8", "{spoken}");
         }
+    }
+
+    #[test]
+    fn aperture_may_start_with_its_decimal_point() {
+        assert_eq!(bare_aperture("f/.95"), ".95");
+        assert_eq!(bare_aperture("F .95"), ".95");
+        assert_eq!(bare_aperture("f/."), "f/.");
     }
 
     #[test]

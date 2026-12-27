@@ -160,17 +160,14 @@ async fn load_roll(db: &DatabaseConnection, args: LoadRollArgs) -> DomainResult<
 }
 
 async fn archive_roll(db: &DatabaseConnection, args: ArchiveRollArgs) -> DomainResult<Value> {
-    let mut reply = record(
+    record(
         db,
         &args.roll,
         LifecycleDate::Archived,
         args.date,
         args.location,
     )
-    .await?;
-    let roll = resolve::roll_by_label(db, &args.roll).await?;
-    reply["archive_location"] = json!(roll.archive_location);
-    Ok(reply)
+    .await
 }
 
 /// Records one lifecycle date on the roll `label` names and describes the roll
@@ -188,13 +185,17 @@ async fn record(
 
     let after = reload(db, roll.id).await?;
     let activity = after.activity();
-    Ok(json!({
+    let mut reply = json!({
         "roll": after.roll_id,
         "date": Day::parse(date.trim()),
         "already_set": outcome == SetOutcome::AlreadySet,
         "badge": activity.badge,
         "done": activity.done,
-    }))
+    });
+    if which == LifecycleDate::Archived {
+        reply["archive_location"] = json!(after.archive_location);
+    }
+    Ok(reply)
 }
 
 async fn reload(db: &DatabaseConnection, id: i32) -> DomainResult<RollWithDetails> {

@@ -268,9 +268,7 @@ async fn an_omitted_lens_takes_the_last_used_lens_on_the_roll() {
     let roll = new_roll(&db, Some(camera), Some(roll_default)).await;
     add_shot(&db, roll, "1", Some(a)).await;
     add_shot(&db, roll, "2", Some(b)).await;
-    // The newest shot has no lens, so the newest shot that has one decides.
-    add_shot(&db, roll, "3", None).await;
-    let logged = ShotService::log_shot(&db, reading(roll, 5)).await.unwrap();
+    let logged = ShotService::log_shot(&db, reading(roll, 4)).await.unwrap();
     assert_eq!(logged.lens_id, Some(b));
     assert_eq!(
         ShotService::get_lenses_for_shot(&db, logged.shot_id)
@@ -628,4 +626,34 @@ async fn a_fixed_lens_camera_with_no_recorded_lens_ignores_the_roll_default() {
     .await
     .unwrap();
     assert_eq!(logged.lens_id, None);
+}
+
+#[tokio::test]
+async fn a_last_shot_without_a_lens_falls_through_to_the_roll_default() {
+    let db = common::test_db().await;
+    let mount = lens_mount::Entity::find()
+        .filter(lens_mount::Column::Name.ne("Fixed Lens"))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let fifty = new_lens(&db, "50mm", mount).await;
+    let eighty_five = new_lens(&db, "85mm", mount).await;
+    let camera = new_camera(&db, mount, None).await;
+    let roll = new_roll(&db, Some(camera), Some(eighty_five)).await;
+    add_shot(&db, roll, "1", Some(fifty)).await;
+    add_shot(&db, roll, "2", None).await;
+
+    let logged = ShotService::log_shot(
+        &db,
+        LogShot {
+            roll_id: roll,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(logged.frame_number, "3");
+    assert_eq!(logged.lens_id, Some(eighty_five));
 }

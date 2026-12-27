@@ -342,7 +342,13 @@ async fn a_fixed_lens_camera_refuses_a_different_lens_and_writes_nothing() {
 #[tokio::test]
 async fn a_lens_correction_on_a_shot_with_two_lenses_is_refused() {
     let db = common::test_db().await;
-    let mount = mount_named(&db, "Nikon F").await;
+    let mount = entity::lens_mount::Entity::find()
+        .filter(entity::lens_mount::Column::Name.ne("Fixed Lens"))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
     let first = new_lens(&db, "First", mount).await;
     let second = new_lens(&db, "Second", mount).await;
     let third = new_lens(&db, "Third", mount).await;

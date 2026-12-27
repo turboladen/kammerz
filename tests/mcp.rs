@@ -1855,3 +1855,22 @@ async fn load_roll_tells_one_stock_in_two_formats_apart_by_format() {
     let rolls = RollService::list_all_with_details(&db).await.unwrap();
     assert_eq!(rolls[0].film_stock_id, Some(medium.id));
 }
+
+#[tokio::test]
+async fn search_names_a_film_stock_with_its_format() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    new_stock(&db, "Searchable 400", Some(36)).await;
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "search",
+        json!({ "query": "Searchable" }),
+    )
+    .await;
+
+    assert!(
+        reply.to_string().contains("Testfilm Searchable 400 (135)"),
+        "{reply}"
+    );
+}

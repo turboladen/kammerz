@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use ::entity::lens_mount;
-use kammerz_core::display::{film_stock_label, lens_labels};
+use kammerz_core::display::{film_stock_label, film_stock_label_of, lens_labels};
 use kammerz_core::error::DomainResult;
 use kammerz_core::services::{
     camera_service::CameraService, development_service::DevelopmentService,
@@ -343,7 +343,7 @@ async fn search_catalog(db: &DatabaseConnection, query: &str) -> DomainResult<Va
         .into_iter()
         .map(|s| {
             hit(
-                format!("{} {}", s.brand, s.name),
+                film_stock_label_of(&s.brand, &s.name, &s.format),
                 s.match_field,
                 s.match_snippet,
             )

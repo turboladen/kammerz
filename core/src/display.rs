@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use ::entity::film_stock::FilmFormat;
 use ::entity::{camera, film_stock, lens};
 use sea_orm::ActiveEnum;
 
@@ -21,22 +22,30 @@ struct Labeled<'a> {
 /// Labels every item, appending a suffix to those that share a label. An item
 /// with a serial number gets `(S/N x)`; the others get `(Copy N)` numbered by
 /// creation time, counting only the items without a serial number. An item with
-/// a unique label is unchanged.
+/// a unique label is unchanged. Labels that differ only in case share a label,
+/// and each keeps its own spelling.
 fn disambiguate(items: Vec<Labeled<'_>>) -> HashMap<i32, String> {
+    // A name is matched ignoring case, so two labels that differ only in case
+    // would both match either spelling and neither could be selected.
     let mut groups: HashMap<String, Vec<Labeled<'_>>> = HashMap::new();
     for item in items {
-        groups.entry(item.label.clone()).or_default().push(item);
+        groups
+            .entry(item.label.to_lowercase())
+            .or_default()
+            .push(item);
     }
 
     let mut result = HashMap::new();
-    for (label, mut group) in groups {
+    for mut group in groups.into_values() {
         if group.len() == 1 {
-            result.insert(group[0].id, label);
+            let only = group.remove(0);
+            result.insert(only.id, only.label);
             continue;
         }
         group.sort_by(|a, b| a.created_at.cmp(b.created_at));
         let mut copy = 1;
         for item in group {
+            let label = &item.label;
             match item.serial_number.filter(|serial| !serial.is_empty()) {
                 Some(serial) => {
                     result.insert(item.id, format!("{label} (S/N {serial})"));
@@ -125,15 +134,20 @@ pub fn film_stock_name(brand: &str, name: &str) -> String {
 /// A film stock's name followed by its format, such as `Kodak Portra 400 (135)`.
 /// The format is part of the label because the same stock exists in several.
 pub fn film_stock_label(stock: &film_stock::Model) -> String {
-    let format = stock.format.to_value();
-    format!("{} ({format})", film_stock_name(&stock.brand, &stock.name))
+    film_stock_label_of(&stock.brand, &stock.name, &stock.format)
+}
+
+/// [`film_stock_label`] from a stock's brand, name and format.
+pub fn film_stock_label_of(brand: &str, name: &str, format: &FilmFormat) -> String {
+    let format = format.to_value();
+    format!("{} ({format})", film_stock_name(brand, name))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ::entity::camera::CameraFormat;
-    use ::entity::film_stock::{FilmFormat, FilmStockType};
+    use ::entity::film_stock::FilmStockType;
 
     fn camera(
         id: i32,
@@ -214,6 +228,16 @@ mod tests {
         ]);
         assert_eq!(m[&2], "Leica M6 (Copy 1)");
         assert_eq!(m[&1], "Leica M6 (Copy 2)");
+    }
+
+    #[test]
+    fn labels_that_differ_only_in_case_are_told_apart() {
+        let m = camera_labels(&[
+            camera(1, "Nikon", "F3", Some("AAA"), "2026-01-01"),
+            camera(2, "NIKON", "F3", None, "2026-01-02"),
+        ]);
+        assert_eq!(m[&1], "Nikon F3 (S/N AAA)");
+        assert_eq!(m[&2], "NIKON F3 (Copy 1)");
     }
 
     #[test]
