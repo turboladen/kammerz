@@ -13,7 +13,7 @@ use crate::inputs::{CreateLabDev, UpdateLabDev};
 use crate::patch::{now_string, trim_opt};
 use crate::services::roll_event_service::RollEventService;
 use crate::services::roll_service::SetOutcome;
-use crate::validate::{validate_date_opt, validate_non_negative_f64};
+use crate::validate::{require_date, validate_date_opt, validate_non_negative_f64};
 use ::entity::roll_event::{RefKind, RollEventType};
 
 /// What dropping a roll off at a lab records.
@@ -347,6 +347,11 @@ impl DevelopmentService {
     /// record or a self development record, for a bad date, and for an unknown
     /// roll or lab. `DomainError::Database` for any other failure.
     pub async fn drop_off(db: &DatabaseConnection, input: DropOff) -> DomainResult<i32> {
+        let date_dropped_off = require_date("date", &input.date_dropped_off)?;
+        let date_expected = match &input.date_expected {
+            Some(date) => Some(require_date("expected_ready", date)?),
+            None => None,
+        };
         if Self::get_lab_dev_for_roll(db, input.roll_id)
             .await?
             .is_some()
@@ -369,8 +374,8 @@ impl DevelopmentService {
             CreateLabDev {
                 roll_id: input.roll_id,
                 lab_id: Some(input.lab_id),
-                date_dropped_off: Some(input.date_dropped_off),
-                date_expected: input.date_expected,
+                date_dropped_off: Some(date_dropped_off),
+                date_expected,
                 ..Default::default()
             },
         )
@@ -398,14 +403,10 @@ impl DevelopmentService {
         input: LabReturn,
     ) -> DomainResult<SetOutcome> {
         // A given date, blank or not, is validated; only `None` means omitted.
-        let given_received = match input.date_received {
-            Some(d) if d.trim().is_empty() => {
-                return Err(DomainError::Validation("date: use YYYY-MM-DD".to_string()));
-            }
-            Some(d) => Some(d.trim().to_string()),
+        let given_received = match &input.date_received {
+            Some(date) => Some(require_date("date", date)?),
             None => None,
         };
-        validate_date_opt("date", &given_received)?;
         // A blank pickup date counts as omitted.
         let pickup = input
             .date_negatives_picked_up

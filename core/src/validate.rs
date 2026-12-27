@@ -99,6 +99,22 @@ pub fn validate_date_opt(field: &str, value: &Option<String>) -> DomainResult<()
     }
 }
 
+/// A date that an action records as a fact, trimmed. Unlike
+/// [`validate_date_opt`], a blank value is refused: storing no date would hide
+/// the fact the caller meant to record.
+///
+/// # Errors
+///
+/// `DomainError::Validation` naming `field` when the value is blank or is not a
+/// real `YYYY-MM-DD` date.
+pub fn require_date(field: &str, value: &str) -> DomainResult<String> {
+    let date = value.trim();
+    if date.is_empty() || !is_valid_date(date) {
+        return Err(DomainError::Validation(format!("{field}: use YYYY-MM-DD")));
+    }
+    Ok(date.to_string())
+}
+
 /// Validate an optional canonical 24-hour `HH:MM` time. `None`/blank are accepted
 /// (the field is optional); a present value must be exactly `HH:MM` in range.
 pub fn validate_time(field: &str, value: &Option<String>) -> DomainResult<()> {

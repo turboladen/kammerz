@@ -184,7 +184,7 @@ ci-backend:
     set -euo pipefail
     # kammerz-core is transport-free: only its direct dependencies are checked, so a
     # transitive `http` pulled in by sqlx does not trip the gate.
-    core_deps="$(cargo tree -p kammerz-core --edges normal --depth 1 --prefix none)"
+    core_deps="$(cargo tree --locked -p kammerz-core --edges normal --depth 1 --prefix none)"
     if grep -Eq '^(axum|rmcp|reqwest|tower|tower-http|http) ' <<< "$core_deps"; then
         echo "kammerz-core must not depend on a web or MCP crate" >&2; exit 1
     fi

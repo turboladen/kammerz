@@ -583,3 +583,29 @@ async fn a_fixed_lens_camera_with_no_recorded_lens_refuses_a_named_lens() {
     .unwrap();
     assert_eq!(logged.lens_id, None);
 }
+
+#[tokio::test]
+async fn a_blank_date_is_refused_and_logs_nothing() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db, None, None).await;
+
+    let message = validation(
+        ShotService::log_shot(
+            &db,
+            LogShot {
+                roll_id: roll,
+                date: Some(" ".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err(),
+    );
+    assert_eq!(message, "date: use YYYY-MM-DD");
+    assert!(
+        ShotService::list_for_roll(&db, roll)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

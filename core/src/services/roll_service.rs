@@ -10,7 +10,9 @@ use crate::services::camera_service::CameraService;
 use crate::services::film_stock_service::FilmStockService;
 use crate::services::roll_event_service::RollEventService;
 use crate::services::shot_service::ShotService;
-use crate::validate::{require_nonempty, validate_date_opt, validate_non_negative_i32};
+use crate::validate::{
+    require_date, require_nonempty, validate_date_opt, validate_non_negative_i32,
+};
 use ::entity::lens_mount::Entity as LensMount;
 use ::entity::roll::{self, Entity as Roll, PushPull};
 use ::entity::roll_event::RollEventType;
@@ -643,8 +645,8 @@ impl RollService {
     ///
     /// The same date again is [`SetOutcome::AlreadySet`] and writes nothing.
     /// `archive_location` is stored only with [`LifecycleDate::Archived`], and
-    /// only when the roll has no location yet. The order of the lifecycle is
-    /// not enforced.
+    /// only when the roll has no location yet; with the same date again it is
+    /// the one thing written. The order of the lifecycle is not enforced.
     ///
     /// # Errors
     ///
@@ -659,11 +661,8 @@ impl RollService {
         date: &str,
         archive_location: Option<String>,
     ) -> DomainResult<SetOutcome> {
-        let date = date.trim();
-        if date.is_empty() {
-            return Err(DomainError::Validation("date: use YYYY-MM-DD".to_string()));
-        }
-        validate_date_opt("date", &Some(date.to_string()))?;
+        let date = require_date("date", date)?;
+        let date = date.as_str();
 
         // The read, the comparison and the write are separate statements, not
         // one transaction. This relies on the catalog having a single writer in
@@ -679,25 +678,28 @@ impl RollService {
                 row.roll_id
             )));
         }
-        if let Some(existing) = which.existing(&row).filter(|v| !v.trim().is_empty()) {
-            if existing == date {
-                return Ok(SetOutcome::AlreadySet);
-            }
-            return Err(DomainError::Validation(format!(
-                "Roll {} already has {} {existing}. Change it in the app.",
-                row.roll_id,
-                which.field_label()
-            )));
-        }
-
-        let mut update = which.into_update(date.to_string());
+        // A location is a first fact only for an archived roll that has none.
         let has_location = row
             .archive_location
             .as_deref()
             .is_some_and(|l| !l.trim().is_empty());
-        if which == LifecycleDate::Archived && !has_location {
-            update.archive_location = archive_location.map(Some);
-        }
+        let new_location = archive_location
+            .filter(|l| !l.trim().is_empty())
+            .filter(|_| which == LifecycleDate::Archived && !has_location);
+
+        let mut update = match which.existing(&row).filter(|v| !v.trim().is_empty()) {
+            None => which.into_update(date.to_string()),
+            Some(existing) if existing != date => {
+                return Err(DomainError::Validation(format!(
+                    "Roll {} already has {} {existing}. Change it in the app.",
+                    row.roll_id,
+                    which.field_label()
+                )));
+            }
+            Some(_) if new_location.is_none() => return Ok(SetOutcome::AlreadySet),
+            Some(_) => UpdateRoll::default(),
+        };
+        update.archive_location = new_location.map(Some);
         Self::update_roll(db, roll_id, update).await?;
         Ok(SetOutcome::Written)
     }
@@ -732,6 +734,10 @@ impl RollService {
         let frame_count = input
             .frame_count
             .or(stock.exposure_count.filter(|&count| count > 1));
+        let date = match &input.date {
+            Some(date) => require_date("date", date)?,
+            None => today_string(),
+        };
         let label = match input.label {
             Some(label) => {
                 Self::refuse_label_in_use(db, &label).await?;
@@ -748,7 +754,7 @@ impl RollService {
                 film_stock_id: Some(stock.id),
                 lens_id,
                 frame_count,
-                date_loaded: Some(input.date.unwrap_or_else(today_string)),
+                date_loaded: Some(date),
                 notes: input.notes,
                 ..Default::default()
             },

@@ -79,6 +79,10 @@ async fn log_shot(db: &DatabaseConnection, args: LogShotArgs) -> DomainResult<Va
         None => None,
     };
 
+    // The labels are read before the write, and a failed badge read after it is
+    // tolerated, so that a saved shot is never reported as an error. A caller
+    // that retried would log the same exposure again as the next frame.
+    let labels = Labels::load(db).await?;
     let logged = ShotService::log_shot(
         db,
         LogShot {
@@ -96,11 +100,12 @@ async fn log_shot(db: &DatabaseConnection, args: LogShotArgs) -> DomainResult<Va
     )
     .await?;
 
-    let labels = Labels::load(db).await?;
     // The badge is read after the write, because the first shot moves a roll
     // into the shooting phase.
     let badge = RollService::get_with_details(db, roll.id)
-        .await?
+        .await
+        .ok()
+        .flatten()
         .map(|r| r.activity().badge);
     Ok(json!({
         "roll": roll.roll_id,

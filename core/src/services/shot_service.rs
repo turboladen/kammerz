@@ -10,7 +10,7 @@ use crate::services::camera_service::CameraService;
 use crate::services::roll_event_service::RollEventService;
 use crate::services::roll_service::{RollService, RollWithDetails};
 use crate::validate::{
-    require_nonempty, validate_date_opt, validate_lat, validate_lon, validate_time,
+    require_date, require_nonempty, validate_date_opt, validate_lat, validate_lon, validate_time,
 };
 use ::entity::camera::{self, Entity as Camera};
 use ::entity::lens_mount::{self, Entity as LensMount};
@@ -494,7 +494,10 @@ impl ShotService {
             Some(id) => Some(id),
             None => Self::default_lens_of(db, &roll).await?,
         };
-        let date = input.date.unwrap_or_else(today_string);
+        let date = match &input.date {
+            Some(date) => require_date("date", date)?,
+            None => today_string(),
+        };
 
         let shot_id = Self::create_shot(
             db,

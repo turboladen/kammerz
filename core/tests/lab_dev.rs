@@ -752,3 +752,23 @@ async fn record_return_without_a_date_on_an_unreceived_record_records_today() {
         Some(kammerz_core::patch::today_string())
     );
 }
+
+#[tokio::test]
+async fn drop_off_with_a_blank_date_writes_nothing() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db).await;
+    let lab = new_lab(&db).await;
+    let input = DropOff {
+        date_dropped_off: " ".to_string(),
+        ..drop_off_input(roll, lab)
+    };
+
+    let err = DevelopmentService::drop_off(&db, input).await.unwrap_err();
+    assert_eq!(message(err), "date: use YYYY-MM-DD");
+    assert!(
+        DevelopmentService::get_lab_dev_for_roll(&db, roll)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

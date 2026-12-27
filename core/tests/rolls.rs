@@ -567,3 +567,57 @@ async fn load_roll_refuses_a_named_lens_when_the_fixed_lens_is_not_recorded() {
         .unwrap();
     assert_eq!(roll_row(&db, id).await.lens_id, None);
 }
+
+#[tokio::test]
+async fn archived_again_with_the_same_date_records_a_first_location() {
+    let db = common::test_db().await;
+    let roll = shot_roll(&db, "R1").await;
+    let archive = |location: Option<&str>| {
+        RollService::set_lifecycle_date(
+            &db,
+            roll,
+            LifecycleDate::Archived,
+            "2026-12-07",
+            location.map(str::to_string),
+        )
+    };
+    assert_eq!(archive(None).await.unwrap(), SetOutcome::Written);
+
+    assert_eq!(
+        archive(Some("Binder 3")).await.unwrap(),
+        SetOutcome::Written
+    );
+    let row = roll_row(&db, roll).await;
+    assert_eq!(row.archive_location.as_deref(), Some("Binder 3"));
+    assert_eq!(row.date_archived.as_deref(), Some("2026-12-07"));
+
+    // A second location is not a first fact, so nothing is written.
+    assert_eq!(
+        archive(Some("Shelf A")).await.unwrap(),
+        SetOutcome::AlreadySet
+    );
+    assert_eq!(
+        roll_row(&db, roll).await.archive_location.as_deref(),
+        Some("Binder 3")
+    );
+}
+
+#[tokio::test]
+async fn load_roll_refuses_a_blank_date() {
+    let db = common::test_db().await;
+    let camera = new_camera(&db, mount(&db, false).await, None).await;
+    let stock = new_stock(&db, Some(36)).await;
+
+    let err = RollService::load_roll(
+        &db,
+        LoadRoll {
+            date: Some(" ".to_string()),
+            ..load(camera, stock)
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(validation_message(err), "date: use YYYY-MM-DD");
+    assert_eq!(roll::Entity::find().count(&db).await.unwrap(), 0);
+}
