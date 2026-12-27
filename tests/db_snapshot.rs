@@ -60,7 +60,7 @@ fn snapshots_in(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 async fn fresh_db_takes_no_snapshot() {
     let (dir, _db_path, url) = temp_db("fresh");
 
-    let db = kammerz::db::init(&url).await.unwrap();
+    let db = kammerz_core::db::init(&url).await.unwrap();
     db.close().await.unwrap();
 
     assert!(
@@ -74,10 +74,10 @@ async fn fresh_db_takes_no_snapshot() {
 async fn up_to_date_db_takes_no_snapshot() {
     let (dir, _db_path, url) = temp_db("up-to-date");
 
-    let db = kammerz::db::init(&url).await.unwrap();
+    let db = kammerz_core::db::init(&url).await.unwrap();
     db.close().await.unwrap();
     // Restart with no pending migrations — the normal steady-state boot.
-    let db = kammerz::db::init(&url).await.unwrap();
+    let db = kammerz_core::db::init(&url).await.unwrap();
     db.close().await.unwrap();
 
     assert!(
@@ -109,7 +109,7 @@ async fn pending_migration_on_existing_db_takes_snapshot() {
     // First boot: apply all migrations, then roll the last one back so the
     // next boot sees an existing catalog with a genuinely pending migration —
     // the "upgrade the binary, restart the service" self-hoster flow.
-    let db = kammerz::db::init(&url).await.unwrap();
+    let db = kammerz_core::db::init(&url).await.unwrap();
     // Project rule: migrations run with FK enforcement OFF (init() re-enabled
     // it on this connection) — a future last migration whose down() rebuilds a
     // table would otherwise cascade-delete child rows here. Note this test
@@ -123,7 +123,7 @@ async fn pending_migration_on_existing_db_takes_snapshot() {
         .unwrap();
     db.close().await.unwrap();
 
-    let db = kammerz::db::init(&url).await.unwrap();
+    let db = kammerz_core::db::init(&url).await.unwrap();
     db.close().await.unwrap();
 
     let snaps = snapshots_in(&dir);
@@ -146,7 +146,7 @@ async fn pending_migration_on_existing_db_takes_snapshot() {
     );
 
     // A subsequent up-to-date boot must not add another snapshot.
-    let db = kammerz::db::init(&url).await.unwrap();
+    let db = kammerz_core::db::init(&url).await.unwrap();
     db.close().await.unwrap();
     assert_eq!(snapshots_in(&dir).len(), 1);
 

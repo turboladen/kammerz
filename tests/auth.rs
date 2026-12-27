@@ -45,7 +45,7 @@ async fn test_app(password_hash: Option<String>) -> axum::Router {
 }
 
 async fn test_app_cfg(password_hash: Option<String>, trust_proxy: bool) -> axum::Router {
-    let db = kammerz::db::init("sqlite::memory:").await.unwrap();
+    let db = kammerz_core::db::init("sqlite::memory:").await.unwrap();
     let config = kammerz::config::AppConfig {
         password_hash,
         trust_proxy,

@@ -39,6 +39,13 @@ pub struct AppConfig {
     /// off-host (kammerz-vlyu.13). An explicit `BIND_ADDR` always wins in either
     /// mode — set `0.0.0.0` to expose an open-mode instance deliberately.
     pub bind_addr: IpAddr,
+    /// SHA-256 digest of the bearer token that guards `/mcp`, as 64 lowercase hex
+    /// characters (`KAMMERZ_MCP_TOKEN_HASH`).
+    /// An empty value reads as unset.
+    pub mcp_token_hash: Option<String>,
+    /// Extra `Host` values `/mcp` accepts (`KAMMERZ_MCP_ALLOWED_HOSTS`,
+    /// comma-separated), kept as the raw string.
+    pub mcp_allowed_hosts: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -55,6 +62,8 @@ impl Default for AppConfig {
             secure_cookies: false,
             trust_proxy: false,
             bind_addr: DEFAULT_BIND_ADDR,
+            mcp_token_hash: None,
+            mcp_allowed_hosts: None,
         }
     }
 }
@@ -75,6 +84,7 @@ impl AppConfig {
         // BIND_ADDR exists to close.
         let bind_addr =
             resolve_bind_addr(std::env::var("BIND_ADDR").ok(), password_hash.is_some())?;
+        let mcp_token_hash = parse_mcp_token_hash(std::env::var("KAMMERZ_MCP_TOKEN_HASH").ok())?;
         Ok(Self {
             password_hash,
             anthropic_api_key: std::env::var("ANTHROPIC_API_KEY")
@@ -83,6 +93,10 @@ impl AppConfig {
             secure_cookies: env_flag("SECURE_COOKIES"),
             trust_proxy: env_flag("KAMMERZ_TRUST_PROXY"),
             bind_addr,
+            mcp_token_hash,
+            mcp_allowed_hosts: std::env::var("KAMMERZ_MCP_ALLOWED_HOSTS")
+                .ok()
+                .filter(|s| !s.trim().is_empty()),
         })
     }
 
@@ -134,6 +148,20 @@ fn resolve_bind_addr(value: Option<String>, auth_enabled: bool) -> Result<IpAddr
     }
 }
 
+/// Parse the `KAMMERZ_MCP_TOKEN_HASH` env value. Unset or empty is `None`; a
+/// value that is not 64 lowercase hex characters is an operator-facing `Err`.
+fn parse_mcp_token_hash(value: Option<String>) -> Result<Option<String>, String> {
+    match value.filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(h) if crate::auth::mcp_token::is_well_formed_hash(&h) => Ok(Some(h)),
+        Some(_) => Err(
+            "KAMMERZ_MCP_TOKEN_HASH is not a valid token hash (64 hex characters). \
+                        Generate one with: kammerz mcp-token"
+                .to_string(),
+        ),
+    }
+}
+
 /// Read a boolean toggle env var. `true` only for the literal `"true"` or `"1"`;
 /// anything else (including unset, empty, or garbage) is `false`. Shared by every
 /// bool config flag so they parse identically.
@@ -150,7 +178,8 @@ fn parse_flag(value: String) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_BIND_ADDR, LOOPBACK_BIND_ADDR, parse_bind_addr, parse_flag, resolve_bind_addr,
+        DEFAULT_BIND_ADDR, LOOPBACK_BIND_ADDR, parse_bind_addr, parse_flag, parse_mcp_token_hash,
+        resolve_bind_addr,
     };
     use std::net::IpAddr;
 
@@ -255,5 +284,26 @@ mod tests {
         assert!(!parse_flag(String::new()));
         assert!(!parse_flag("yes".to_string()));
         assert!(!parse_flag("TRUE".to_string())); // case-sensitive by design
+    }
+
+    #[test]
+    fn a_malformed_mcp_token_hash_is_a_startup_error() {
+        let err = parse_mcp_token_hash(Some("=19=19456,t=2,p=1".to_string())).unwrap_err();
+        assert_eq!(
+            err,
+            "KAMMERZ_MCP_TOKEN_HASH is not a valid token hash (64 hex characters). Generate one with: kammerz mcp-token"
+        );
+    }
+
+    #[test]
+    fn an_empty_mcp_token_hash_reads_as_unset() {
+        assert_eq!(parse_mcp_token_hash(None).unwrap(), None);
+        assert_eq!(parse_mcp_token_hash(Some(String::new())).unwrap(), None);
+    }
+
+    #[test]
+    fn a_well_formed_mcp_token_hash_is_kept() {
+        let h = crate::auth::mcp_token::hash("t");
+        assert_eq!(parse_mcp_token_hash(Some(h.clone())).unwrap(), Some(h));
     }
 }

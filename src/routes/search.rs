@@ -7,7 +7,7 @@ use crate::AppState;
 use crate::auth::middleware::RequireAuth;
 use crate::error::AppResult;
 use crate::extract::{Json, Query};
-use crate::services::search_service::{SearchResults, SearchService};
+use kammerz_core::services::search_service::{SearchResults, SearchService};
 
 #[derive(Debug, Deserialize)]
 pub struct SearchQuery {

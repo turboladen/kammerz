@@ -36,13 +36,12 @@ pub struct LoginRequest {
 /// authorization input.
 fn client_ip(headers: &HeaderMap, peer: SocketAddr, trust_proxy: bool) -> String {
     if trust_proxy {
-        if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-            if let Some(ip) = forwarded
+        if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
+            && let Some(ip) = forwarded
                 .split(',')
                 .find_map(|s| s.trim().parse::<std::net::IpAddr>().ok())
-            {
-                return ip.to_string();
-            }
+        {
+            return ip.to_string();
         }
         if let Some(ip) = headers
             .get("x-real-ip")

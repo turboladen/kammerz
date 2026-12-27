@@ -17,7 +17,8 @@ use tracing_subscriber::EnvFilter;
 
 use kammerz::config::AppConfig;
 use kammerz::error::AppError;
-use kammerz::{AppState, db, routes};
+use kammerz::{AppState, routes};
+use kammerz_core::db;
 
 #[derive(Embed)]
 #[folder = "frontend/build"]
@@ -52,6 +53,23 @@ async fn main() {
             s.trim_end_matches(['\n', '\r']).to_string()
         };
         println!("{}", kammerz::auth::password::hash_password(&pw).unwrap());
+        return;
+    }
+
+    // Generate the MCP bearer token and the hash to put in .env. Takes no
+    // arguments and reads nothing from stdin.
+    if args.get(1).map(|s| s.as_str()) == Some("mcp-token") {
+        if args.len() > 2 {
+            eprintln!("usage: kammerz mcp-token");
+            std::process::exit(2);
+        }
+        let token = kammerz::auth::mcp_token::generate();
+        let hash = kammerz::auth::mcp_token::hash(&token);
+        println!("{token}");
+        println!("KAMMERZ_MCP_TOKEN_HASH={hash}");
+        println!(
+            "This token is shown once. Put the second line in .env and keep the token for the Claude Desktop config."
+        );
         return;
     }
 
@@ -183,6 +201,9 @@ async fn main() {
 
     // Capture the bind address before `config` moves into AppState below.
     let bind_addr = config.bind_addr;
+    // The MCP endpoint is mounted after the layers below, so it keeps its own
+    // copy of the config.
+    let mcp_config = config.clone();
 
     let state = AppState {
         db: db.clone(),
@@ -221,6 +242,11 @@ async fn main() {
                 .on_response(DefaultOnResponse::new().level(Level::INFO)),
         )
         .layer(kammerz::compression::compression_layer());
+    // This call must stay last, after every layer, so that the session,
+    // compression and panic layers never wrap `/mcp` and it never reads or sets
+    // a cookie. It authenticates with its own bearer token, and its nested route
+    // takes precedence over the SPA fallback above.
+    let app = kammerz::mcp::mount(app, &db, &mcp_config);
 
     let port: u16 = std::env::var("PORT")
         .ok()

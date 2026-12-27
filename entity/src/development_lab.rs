@@ -10,6 +10,7 @@ pub struct Model {
     pub lab_id: Option<i32>,
     pub date_dropped_off: Option<String>,
     pub date_received: Option<String>,
+    pub date_expected: Option<String>,
     pub cost: Option<f64>,
     pub notes: Option<String>,
     pub date_negatives_picked_up: Option<String>,

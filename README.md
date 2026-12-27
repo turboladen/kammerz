@@ -70,6 +70,10 @@ ANTHROPIC_API_KEY=     # optional; overrides the claude_api_key settings row for
 
 Other recognized variables (all optional, with sensible defaults): `KAMMERZ_TRUST_PROXY` (see [`.env.example`](.env.example) for the X-Forwarded-For caveats), `KAMMERZ_MIGRATION_SNAPSHOTS` (pre-migration DB snapshots; on in release builds), `RUST_LOG` (tracing env-filter; the binary defaults to `info` when unset, so access logs appear out of the box — set it to override), and `SQLITE_BUSY_TIMEOUT_MS` (SQLite busy-lock wait, default `5000`).
 
+## Claude Desktop (MCP)
+
+Kammerz can serve an authenticated MCP endpoint at `/mcp`, so Claude Desktop can log shots, record a lab drop-off and return, and move a roll through scanning and archiving. It is off until `KAMMERZ_MCP_TOKEN_HASH` is set. Generate the token with `kammerz mcp-token`; setup, connection and troubleshooting are in [`docs/claude-desktop/README.md`](docs/claude-desktop/README.md), and the design is [ADR-0014](docs/adr/0014-mcp-endpoint-and-core-crate.md).
+
 ## Deployment (systemd)
 
 Releases are deployed straight from this repo with `just deploy` — there are no GitHub release artifacts. One-time toolchain setup on the Mac (cross-compiler for the aarch64 DietPi server; the linker is set in the `build-linux` recipe's environment via `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER`, not `.cargo/config.toml` — a committed `[target.*]` linker section would break a native aarch64 build):

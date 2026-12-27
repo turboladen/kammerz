@@ -36,6 +36,7 @@ pub struct FilmStockSearchResult {
     pub brand: String,
     pub name: String,
     pub format: FilmFormat,
+    pub iso: Option<i32>,
     pub stock_type: FilmStockType,
     pub match_field: String,
     pub match_snippet: String,
@@ -226,7 +227,7 @@ impl SearchService {
 
         let film_stocks = FilmStockSearchResult::find_by_statement(Statement::from_sql_and_values(
             backend,
-            r#"SELECT id, brand, name, format, stock_type,
+            r#"SELECT id, brand, name, format, iso, stock_type,
                 CASE
                     WHEN brand LIKE $1 THEN 'brand'
                     WHEN name LIKE $1 THEN 'name'

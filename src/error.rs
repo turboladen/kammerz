@@ -1,6 +1,7 @@
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use kammerz_core::error::DomainError;
 use serde_json::json;
 
 pub type AppResult<T> = Result<T, AppError>;
@@ -84,6 +85,16 @@ impl From<sea_orm::DbErr> for AppError {
     }
 }
 
+impl From<DomainError> for AppError {
+    fn from(e: DomainError) -> Self {
+        match e {
+            DomainError::Validation(m) => AppError::UnprocessableEntity(m),
+            DomainError::NotFound(m) => AppError::NotFound(m),
+            DomainError::Database(e) => AppError::Internal(e.to_string()),
+        }
+    }
+}
+
 /// Turn a successful-but-empty lookup (`Option::None`) into a 404.
 ///
 /// Pairs with the `From<DbErr>` impl above so an update/delete handler reads:
@@ -97,22 +108,6 @@ pub trait OptionExt<T> {
 impl<T> OptionExt<T> for Option<T> {
     fn or_404(self, label: &str, id: i32) -> AppResult<T> {
         self.ok_or_else(|| AppError::NotFound(format!("{label} {id} not found")))
-    }
-}
-
-/// `or_404` for use *inside* a transaction closure, whose error channel is typed
-/// to `DbErr` rather than `AppError`. Produces `DbErr::RecordNotFound` (same
-/// message format as [`OptionExt::or_404`]) so the post-transaction classifier
-/// [`crate::routes::friendly_txn_err`] can map it to a 404 instead of a friendly
-/// 422. Without this, a missing-row lookup leaked out as a generic `DbErr` and
-/// every transactional delete returned 422 for an already-deleted id.
-pub trait DbOptionExt<T> {
-    fn or_404_db(self, label: &str, id: i32) -> Result<T, sea_orm::DbErr>;
-}
-
-impl<T> DbOptionExt<T> for Option<T> {
-    fn or_404_db(self, label: &str, id: i32) -> Result<T, sea_orm::DbErr> {
-        self.ok_or_else(|| sea_orm::DbErr::RecordNotFound(format!("{label} {id} not found")))
     }
 }
 
@@ -147,6 +142,16 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("disk I/O")
+        );
+    }
+
+    #[test]
+    fn domain_errors_keep_their_http_status() {
+        assert!(
+            matches!(AppError::from(DomainError::Validation("x".into())), AppError::UnprocessableEntity(m) if m == "x")
+        );
+        assert!(
+            matches!(AppError::from(DomainError::NotFound("y".into())), AppError::NotFound(m) if m == "y")
         );
     }
 }

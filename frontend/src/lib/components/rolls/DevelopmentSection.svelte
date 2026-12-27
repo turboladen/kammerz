@@ -106,11 +106,14 @@
 	// Lab dev form
 	let devLabId = $state('');
 	let devDateDroppedOff = $state('');
+	let devDateExpected = $state('');
 	let devDateReceived = $state('');
 	let devCost = $state('');
 	let devLabNotes = $state('');
 	let devLabError = $state('');
-	const labDateError = $derived(dateFieldError(devDateDroppedOff) || dateFieldError(devDateReceived));
+	const labDateError = $derived(
+		dateFieldError(devDateDroppedOff) || dateFieldError(devDateExpected) || dateFieldError(devDateReceived)
+	);
 
 	// Self dev form
 	let devDateProcessed = $state('');
@@ -201,6 +204,7 @@
 	function resetLabDevForm() {
 		devLabId = '';
 		devDateDroppedOff = '';
+		devDateExpected = '';
 		devDateReceived = '';
 		devCost = '';
 		devLabNotes = '';
@@ -227,6 +231,7 @@
 		if (labDev) {
 			devLabId = labDev.lab_id?.toString() ?? '';
 			devDateDroppedOff = labDev.date_dropped_off ?? '';
+			devDateExpected = labDev.date_expected ?? '';
 			devDateReceived = labDev.date_received ?? '';
 			devCost = labDev.cost?.toString() ?? '';
 			devLabNotes = labDev.notes ?? '';
@@ -296,6 +301,7 @@
 				roll_id: rollId,
 				lab_id: devLabId ? Number(devLabId) : null,
 				date_dropped_off: devDateDroppedOff || null,
+				date_expected: devDateExpected || null,
 				date_received: devDateReceived || null,
 				cost: devCost ? parseFloat(devCost) : null,
 				notes: devLabNotes || null
@@ -449,6 +455,8 @@
 				{/if}
 				{#if labDev.date_received}
 					<span class="text-text-faint">Received: {labDev.date_received}</span>
+				{:else if labDev.date_expected}
+					<span class="text-text-faint">Expected: {labDev.date_expected}</span>
 				{/if}
 				{#if labDev.cost != null}
 					<span class="text-text-faint">${labDev.cost.toFixed(2)}</span>
@@ -552,8 +560,9 @@
 				</div>
 			{/if}
 			<Select label="Lab" bind:value={devLabId} options={labOptions} />
-			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+			<div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
 				<Input type="date" label="Date Submitted" class="h-[38px]" bind:value={devDateDroppedOff} />
+				<Input type="date" label="Expected Ready" class="h-[38px]" bind:value={devDateExpected} />
 				<Input type="date" label="Date Received" class="h-[38px]" bind:value={devDateReceived} />
 			</div>
 			<Input label="Cost" bind:value={devCost} type="number" step="0.01" placeholder="15.00" />

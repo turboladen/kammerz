@@ -1,12 +1,12 @@
 [workspace]
-members = [".", "entity", "migration"]
+members = [".", "core", "entity", "migration"]
 
 [package]
 name = "kammerz"
 version = "0.1.0"
 edition = "2024"
 license = "AGPL-3.0-only"
-rust-version = "1.85.0"
+rust-version = "1.88.0"
 
 [profile.release]
 lto = "thin"
@@ -15,25 +15,32 @@ strip = true
 
 [dependencies]
 entity = { path = "entity" }
+kammerz-core = { path = "core" }
 migration = { path = "migration" }
 
 argon2 = { version = "0.5", features = ["std"] }
 axum = { version = "0.8", features = ["macros"] }
+base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
 http = "1"
 mime_guess = "2"
 reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+rmcp = { version = "3.12", features = ["server", "macros", "transport-streamable-http-server", "schemars"] }
 rpassword = "7"
 rust-embed = "8"
+schemars = "1"
 sea-orm = { version = "1.1", features = ["sqlx-sqlite", "runtime-tokio-rustls", "macros"], default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+serde_path_to_error = "0.1"
+sha2 = "0.10"
 sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio-rustls"], default-features = false }
+subtle = "2.6"
 time = "0.3"
 tokio = { version = "1", features = ["full"] }
 tower = "0.5"
-tower-http = { version = "0.6", features = ["catch-panic", "compression-br", "compression-gzip", "trace"] }
+tower-http = { version = "0.6", features = ["catch-panic", "compression-br", "compression-gzip", "limit", "trace"] }
 tower-sessions = "0.14"
 tower-sessions-sqlx-store = { version = "0.15", features = ["sqlite"] }
 tower_governor = { version = "0.8.0", default-features = false, features = ["axum"] }

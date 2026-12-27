@@ -9,14 +9,14 @@ use crate::AppState;
 use crate::auth::middleware::RequireAuth;
 use crate::error::{AppError, AppResult, OptionExt};
 use crate::extract::{Json, Path};
-use crate::patch::{double_option, now_string, trim_opt};
-use crate::routes::{Op, friendly_delete_err, friendly_err, friendly_txn_err};
-use crate::services::camera_service::CameraService;
-use crate::services::lens_service::LensService;
-use crate::validate::{require_nonempty, validate_date_opt, validate_non_negative_f64};
 use entity::camera::{self, CameraFormat, CameraType};
 use entity::camera_maintenance::{self, MaintenanceType};
 use entity::lens;
+use kammerz_core::friendly::{Op, friendly_delete_err, friendly_err, friendly_txn_err};
+use kammerz_core::patch::{double_option, now_string, trim_opt};
+use kammerz_core::services::camera_service::CameraService;
+use kammerz_core::services::lens_service::LensService;
+use kammerz_core::validate::{require_nonempty, validate_date_opt, validate_non_negative_f64};
 
 // --- DTOs (moved verbatim from commands/cameras.rs) ---
 

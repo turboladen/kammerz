@@ -9,11 +9,11 @@ use crate::AppState;
 use crate::auth::middleware::RequireAuth;
 use crate::error::{AppError, AppResult, OptionExt};
 use crate::extract::{Json, Path};
-use crate::patch::{double_option, now_string, trim_opt};
-use crate::routes::{friendly_delete_err, friendly_err};
-use crate::services::lens_service::LensService;
-use crate::validate::{require_nonempty, validate_date_opt, validate_non_negative_i32};
 use entity::lens;
+use kammerz_core::friendly::{friendly_delete_err, friendly_err};
+use kammerz_core::patch::{double_option, now_string, trim_opt};
+use kammerz_core::services::lens_service::LensService;
+use kammerz_core::validate::{require_nonempty, validate_date_opt, validate_non_negative_i32};
 
 // --- DTOs (moved verbatim from commands/lenses.rs) ---
 

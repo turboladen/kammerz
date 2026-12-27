@@ -1110,3 +1110,17 @@ async fn create_self_dev_rejects_negative_stage_duration() {
     let dev: Value = json_body(res).await;
     assert!(dev.is_null(), "rejected self dev must not persist");
 }
+
+#[tokio::test]
+async fn lab_dev_expected_date_round_trips_over_rest() {
+    let (app, _db) = open_app_with_db().await;
+    let roll_pk = create_shot_roll(&app, "EXP1").await;
+    create_lab_dev(&app, roll_pk, json!({ "date_expected": "2026-12-28" })).await;
+
+    let res = app
+        .oneshot(get(&format!("/api/development/lab/for-roll/{roll_pk}")))
+        .await
+        .unwrap();
+    let dev: Value = json_body(res).await;
+    assert_eq!(dev["date_expected"], "2026-12-28");
+}

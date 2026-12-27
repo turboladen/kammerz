@@ -67,7 +67,7 @@ async fn download_backup(
     // Snapshot on a short-lived SEPARATE connection so the single data-pool
     // connection stays free for concurrent /api/health probes and API calls
     // during the backup (kammerz-vlyu.16).
-    let snapshot = match crate::db::vacuum_into_standalone(&state.db_url, path_str).await {
+    let snapshot = match kammerz_core::db::vacuum_into_standalone(&state.db_url, path_str).await {
         Ok(()) => read_secured_snapshot(&path).await,
         Err(e) => Err(AppError::Internal(format!("VACUUM INTO failed: {e}"))),
     };

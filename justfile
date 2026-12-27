@@ -180,6 +180,14 @@ ci-preflight:
 # Mirrors the `backend` CI job. clippy runs before test so lint failures
 # surface fast (-D warnings = every lint is a hard gate, like CI).
 ci-backend:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # kammerz-core is transport-free: only its direct dependencies are checked, so a
+    # transitive `http` pulled in by sqlx does not trip the gate.
+    core_deps="$(cargo tree --locked -p kammerz-core --edges normal,build,dev --depth 1 --prefix none)"
+    if grep -Eq '^(axum|rmcp|reqwest|tower|tower-http|http) ' <<< "$core_deps"; then
+        echo "kammerz-core must not depend on a web or MCP crate" >&2; exit 1
+    fi
     cargo build --workspace --locked
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo test --workspace --locked
@@ -246,6 +254,8 @@ e2e: ci-frontend
     PORT=3002 \
     SECURE_COOKIES=false \
     ANTHROPIC_API_KEY= \
+    KAMMERZ_MCP_TOKEN_HASH= \
+    KAMMERZ_MCP_ALLOWED_HOSTS= \
         ./target/release/kammerz > /tmp/kammerz-ci-e2e-server.log 2>&1 &
     PIDS+=($!)
     wait_for server $! curl -fs -o /dev/null http://localhost:3002/api/health

@@ -32,6 +32,7 @@ mod m20260713_000027_sync_catalog_after_import;
 mod m20260713_000028_create_chemicals;
 mod m20260713_000029_normalize_dev_chemistry;
 mod m20260718_000030_activity_lifecycle;
+mod m20261221_000031_add_lab_dev_date_expected;
 
 /// Re-exported so `tests/chemicals.rs` exercises the exact normalization data and
 /// apply step the m..029 migration uses (no drift between test and migration).
@@ -79,6 +80,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20260713_000028_create_chemicals::Migration),
             Box::new(m20260713_000029_normalize_dev_chemistry::Migration),
             Box::new(m20260718_000030_activity_lifecycle::Migration),
+            Box::new(m20261221_000031_add_lab_dev_date_expected::Migration),
         ]
     }
 }

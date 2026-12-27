@@ -8,8 +8,8 @@ use crate::AppState;
 use crate::auth::middleware::RequireAuth;
 use crate::error::{AppError, AppResult};
 use crate::extract::{Json, Path};
-use crate::routes::friendly_err;
-use crate::services::settings_service::SettingsService;
+use kammerz_core::friendly::friendly_err;
+use kammerz_core::services::settings_service::SettingsService;
 
 #[derive(Debug, Deserialize)]
 pub struct SetSettingDto {
