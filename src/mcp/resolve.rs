@@ -39,7 +39,8 @@ pub(crate) fn pick<'a, T>(
     candidates: &'a [(T, String)],
 ) -> DomainResult<&'a T> {
     let wanted = query.trim().to_lowercase();
-    let words: Vec<Vec<&str>> = wanted
+    let spelled = with_leading_zeros(&wanted);
+    let words: Vec<Vec<&str>> = spelled
         .split_whitespace()
         .map(tokens)
         .filter(|word| !word.is_empty())
@@ -55,7 +56,7 @@ pub(crate) fn pick<'a, T>(
         candidates
             .iter()
             .filter(|(_, label)| {
-                let label = label.to_lowercase();
+                let label = with_leading_zeros(&label.to_lowercase());
                 let label_tokens = tokens(&label);
                 words.iter().all(|word| word_matches(word, &label_tokens))
             })
@@ -76,6 +77,23 @@ pub(crate) fn pick<'a, T>(
             )))
         }
     }
+}
+
+/// `text` with a `0` put before every decimal that starts with its point, so
+/// that `.95` and `0.95` are the same token and neither is read as `95`.
+fn with_leading_zeros(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    for (i, &c) in chars.iter().enumerate() {
+        let starts_decimal = c == '.'
+            && chars.get(i + 1).is_some_and(char::is_ascii_digit)
+            && !(i > 0 && chars[i - 1].is_alphanumeric());
+        if starts_decimal {
+            out.push('0');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// The runs of letters and digits in `text`. A `.` between two digits stays
@@ -396,6 +414,17 @@ mod tests {
     fn pick_letters_after_a_digit_still_extend_by_prefix() {
         let c = named(&["Nikon F3HP", "Canon AE-1"]);
         assert_eq!(*pick("camera", "f3", &c).unwrap(), 0);
+    }
+
+    #[test]
+    fn pick_reads_a_leading_decimal_point_as_a_decimal() {
+        let c = named(&["Canon 50mm f/0.95", "Example 95mm f/4"]);
+        assert_eq!(*pick("lens", ".95", &c).unwrap(), 0);
+        assert_eq!(*pick("lens", "f/.95", &c).unwrap(), 0);
+        assert_eq!(*pick("lens", "0.95", &c).unwrap(), 0);
+        assert_eq!(*pick("lens", "95", &c).unwrap(), 1);
+        let only_focal = named(&["Example 95mm f/4"]);
+        assert!(pick("lens", ".95", &only_focal).is_err());
     }
 
     #[test]

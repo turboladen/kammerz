@@ -13,6 +13,7 @@ use crate::services::shot_service::ShotService;
 use crate::validate::{
     require_date, require_nonempty, validate_date_opt, validate_non_negative_i32,
 };
+use ::entity::film_stock::FilmFormat;
 use ::entity::lens_mount::Entity as LensMount;
 use ::entity::roll::{self, Entity as Roll, PushPull};
 use ::entity::roll_event::RollEventType;
@@ -55,6 +56,7 @@ pub struct RollWithDetails {
     // Joined film stock fields
     pub film_stock_brand: Option<String>,
     pub film_stock_name: Option<String>,
+    pub film_stock_format: Option<FilmFormat>,
     pub film_stock_iso: Option<i32>,
     // Joined lens fields
     pub lens_brand: Option<String>,
@@ -120,7 +122,7 @@ const ROLLS_WITH_DETAILS_SQL: &str = "\
            r.push_pull, r.notes, r.created_at, r.updated_at, \
            c.brand AS camera_brand, c.model AS camera_model, \
            fs.brand AS film_stock_brand, fs.name AS film_stock_name, \
-           fs.iso AS film_stock_iso, \
+           fs.format AS film_stock_format, fs.iso AS film_stock_iso, \
            l.brand AS lens_brand, \
            COALESCE(l.model, l.focal_length) AS lens_name, \
            (SELECT COUNT(*) FROM shots s WHERE s.roll_id = r.id) AS shot_count, \

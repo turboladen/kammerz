@@ -22,30 +22,25 @@ struct Labeled<'a> {
 /// Labels every item, appending a suffix to those that share a label. An item
 /// with a serial number gets `(S/N x)`; the others get `(Copy N)` numbered by
 /// creation time, counting only the items without a serial number. An item with
-/// a unique label is unchanged. Labels that differ only in case share a label,
-/// and each keeps its own spelling.
+/// a unique label is unchanged.
 fn disambiguate(items: Vec<Labeled<'_>>) -> HashMap<i32, String> {
-    // A name is matched ignoring case, so two labels that differ only in case
-    // would both match either spelling and neither could be selected.
+    // Labels are grouped by their exact spelling, as the app groups them, so
+    // that a copy number here names the same item as in the app. Two labels
+    // that differ only in case stay unsuffixed, and a name lookup refuses both.
     let mut groups: HashMap<String, Vec<Labeled<'_>>> = HashMap::new();
     for item in items {
-        groups
-            .entry(item.label.to_lowercase())
-            .or_default()
-            .push(item);
+        groups.entry(item.label.clone()).or_default().push(item);
     }
 
     let mut result = HashMap::new();
-    for mut group in groups.into_values() {
+    for (label, mut group) in groups {
         if group.len() == 1 {
-            let only = group.remove(0);
-            result.insert(only.id, only.label);
+            result.insert(group[0].id, label);
             continue;
         }
         group.sort_by(|a, b| a.created_at.cmp(b.created_at));
         let mut copy = 1;
         for item in group {
-            let label = &item.label;
             match item.serial_number.filter(|serial| !serial.is_empty()) {
                 Some(serial) => {
                     result.insert(item.id, format!("{label} (S/N {serial})"));
@@ -231,13 +226,15 @@ mod tests {
     }
 
     #[test]
-    fn labels_that_differ_only_in_case_are_told_apart() {
+    fn labels_that_differ_only_in_case_are_grouped_by_exact_spelling() {
         let m = camera_labels(&[
-            camera(1, "Nikon", "F3", Some("AAA"), "2026-01-01"),
+            camera(1, "Nikon", "F3", None, "2026-01-01"),
             camera(2, "NIKON", "F3", None, "2026-01-02"),
+            camera(3, "Nikon", "F3", None, "2026-01-03"),
         ]);
-        assert_eq!(m[&1], "Nikon F3 (S/N AAA)");
-        assert_eq!(m[&2], "NIKON F3 (Copy 1)");
+        assert_eq!(m[&1], "Nikon F3 (Copy 1)");
+        assert_eq!(m[&2], "NIKON F3");
+        assert_eq!(m[&3], "Nikon F3 (Copy 2)");
     }
 
     #[test]

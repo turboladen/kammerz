@@ -18,13 +18,14 @@ pub(crate) fn bare_aperture(value: &str) -> String {
     }
 }
 
-/// The shutter speed without a trailing `s`, `sec` or `secs`, in any case, and
+/// The shutter speed without a trailing `s`, `sec`, `secs`, `second` or
+/// `seconds`, in any case, and
 /// the space before it. Text that does not end in a digit before the suffix,
 /// such as `B` or `bulb`, is returned trimmed.
 pub(crate) fn bare_shutter(value: &str) -> String {
     let trimmed = value.trim();
     let lower = trimmed.to_ascii_lowercase();
-    for suffix in ["secs", "sec", "s"] {
+    for suffix in ["seconds", "second", "secs", "sec", "s"] {
         if lower.ends_with(suffix) {
             let body = trimmed[..trimmed.len() - suffix.len()].trim_end();
             if body.ends_with(|c: char| c.is_ascii_digit()) {
@@ -38,6 +39,13 @@ pub(crate) fn bare_shutter(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shutter_loses_a_spelled_out_unit() {
+        assert_eq!(bare_shutter("4 seconds"), "4");
+        assert_eq!(bare_shutter("1 Second"), "1");
+        assert_eq!(bare_shutter("1/125 sec"), "1/125");
+    }
 
     #[test]
     fn aperture_loses_its_f_prefix_in_any_spelling() {

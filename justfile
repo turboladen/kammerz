@@ -254,6 +254,8 @@ e2e: ci-frontend
     PORT=3002 \
     SECURE_COOKIES=false \
     ANTHROPIC_API_KEY= \
+    KAMMERZ_MCP_TOKEN_HASH= \
+    KAMMERZ_MCP_ALLOWED_HOSTS= \
         ./target/release/kammerz > /tmp/kammerz-ci-e2e-server.log 2>&1 &
     PIDS+=($!)
     wait_for server $! curl -fs -o /dev/null http://localhost:3002/api/health

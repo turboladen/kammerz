@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use chrono::NaiveDate;
-use kammerz_core::display::{camera_labels, film_stock_name, lens_labels};
+use kammerz_core::display::{camera_labels, film_stock_label_of, film_stock_name, lens_labels};
 use kammerz_core::error::DomainResult;
 use kammerz_core::services::{
     camera_service::CameraService, lens_service::LensService, roll_service::RollWithDetails,
@@ -11,6 +11,7 @@ use kammerz_core::services::{
 };
 use sea_orm::DatabaseConnection;
 use serde::Serialize;
+use serde_json::Value;
 
 /// A date with its full English weekday name, so the model never works the
 /// weekday out itself.
@@ -88,10 +89,13 @@ impl RollSummary {
         RollSummary {
             roll: roll.roll_id.clone(),
             camera: roll.camera_id.and_then(|id| labels.camera(id)),
-            film_stock: roll
-                .film_stock_brand
-                .as_deref()
-                .map(|brand| film_stock_name(brand, roll.film_stock_name.as_deref().unwrap_or(""))),
+            film_stock: roll.film_stock_brand.as_deref().map(|brand| {
+                let name = roll.film_stock_name.as_deref().unwrap_or("");
+                match &roll.film_stock_format {
+                    Some(format) => film_stock_label_of(brand, name, format),
+                    None => film_stock_name(brand, name),
+                }
+            }),
             default_lens: roll.lens_id.and_then(|id| labels.lens(id)),
             badge: activity.badge,
             group_key: activity.group_key,
@@ -113,6 +117,21 @@ impl From<NaiveDate> for Day {
     }
 }
 
+/// The reply of a write tool, given the outcome of reading the result back.
+/// The write is already stored, so a failed read is not an error: the caller
+/// is told the change was saved and to read the roll.
+pub(crate) fn saved_reply(roll: &str, described: DomainResult<Value>) -> DomainResult<Value> {
+    // An error here would invite a retry of a write that already happened.
+    described.or_else(|error| {
+        tracing::warn!(%error, roll, "a write was stored but could not be read back");
+        Ok(serde_json::json!({
+            "roll": roll,
+            "saved": true,
+            "note": "The change was saved, but reading it back failed. Use get_roll to see it.",
+        }))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::Day;
@@ -132,5 +151,20 @@ mod tests {
     fn parse_rejects_a_string_that_is_not_a_date() {
         assert_eq!(Day::parse("2026-13-01"), None);
         assert_eq!(Day::parse("yesterday"), None);
+    }
+
+    #[test]
+    fn saved_reply_turns_a_failed_read_into_a_saved_note() {
+        let ok = super::saved_reply("A-1", Ok(serde_json::json!({ "roll": "A-1" })));
+        assert_eq!(ok.unwrap(), serde_json::json!({ "roll": "A-1" }));
+
+        let failed = super::saved_reply(
+            "A-1",
+            Err(kammerz_core::error::DomainError::NotFound("gone".into())),
+        )
+        .unwrap();
+        assert_eq!(failed["roll"], "A-1");
+        assert_eq!(failed["saved"], true);
+        assert!(failed["note"].as_str().unwrap().contains("get_roll"));
     }
 }

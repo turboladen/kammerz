@@ -13,7 +13,7 @@ use super::{KammerzMcp, Parameters, domain_result};
 use crate::mcp::{
     resolve,
     schemas::{DropOffArgs, LabReturnArgs},
-    view::day_opt,
+    view::{day_opt, saved_reply},
 };
 
 #[tool_router(router = lab_router, vis = "pub(super)")]
@@ -69,15 +69,19 @@ async fn drop_off(db: &DatabaseConnection, args: DropOffArgs) -> DomainResult<Va
     )
     .await?;
 
-    let after = reload(db, roll.id).await?;
-    let record = stored_record(db, roll.id).await?;
-    Ok(json!({
-        "roll": after.roll_id,
-        "lab": lab.name,
-        "dropped_off": day_opt(record.date_dropped_off.as_deref()),
-        "expected_ready": day_opt(record.date_expected.as_deref()),
-        "badge": after.activity().badge,
-    }))
+    let described = async {
+        let after = reload(db, roll.id).await?;
+        let record = stored_record(db, roll.id).await?;
+        Ok(json!({
+            "roll": after.roll_id,
+            "lab": lab.name,
+            "dropped_off": day_opt(record.date_dropped_off.as_deref()),
+            "expected_ready": day_opt(record.date_expected.as_deref()),
+            "badge": after.activity().badge,
+        }))
+    }
+    .await;
+    saved_reply(&roll.roll_id, described)
 }
 
 async fn record_return(db: &DatabaseConnection, args: LabReturnArgs) -> DomainResult<Value> {
@@ -94,21 +98,25 @@ async fn record_return(db: &DatabaseConnection, args: LabReturnArgs) -> DomainRe
     )
     .await?;
 
-    let after = reload(db, roll.id).await?;
-    let record = stored_record(db, roll.id).await?;
-    let lab = match record.lab_id {
-        Some(id) => LabService::get_by_id(db, id).await?.map(|l| l.name),
-        None => None,
-    };
-    Ok(json!({
-        "roll": after.roll_id,
-        "lab": lab,
-        "received": day_opt(record.date_received.as_deref()),
-        "cost": record.cost,
-        "negatives_picked_up": day_opt(record.date_negatives_picked_up.as_deref()),
-        "already_set": outcome == SetOutcome::AlreadySet,
-        "badge": after.activity().badge,
-    }))
+    let described = async {
+        let after = reload(db, roll.id).await?;
+        let record = stored_record(db, roll.id).await?;
+        let lab = match record.lab_id {
+            Some(id) => LabService::get_by_id(db, id).await?.map(|l| l.name),
+            None => None,
+        };
+        Ok(json!({
+            "roll": after.roll_id,
+            "lab": lab,
+            "received": day_opt(record.date_received.as_deref()),
+            "cost": record.cost,
+            "negatives_picked_up": day_opt(record.date_negatives_picked_up.as_deref()),
+            "already_set": outcome == SetOutcome::AlreadySet,
+            "badge": after.activity().badge,
+        }))
+    }
+    .await;
+    saved_reply(&roll.roll_id, described)
 }
 
 async fn stored_record(

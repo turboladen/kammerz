@@ -446,7 +446,8 @@ impl ShotService {
     /// # Errors
     ///
     /// `DomainError::Validation` when the reading is below 1, the frame is
-    /// already logged on the roll, the frame differs from the next expected one
+    /// already logged on the roll or lies inside a logged range such as `21-24`,
+    /// the frame differs from the next expected one
     /// (ahead or behind it) without `confirm_gap`, or a lens other than the camera's fixed lens
     /// is named. The gap check applies only when a reading is given and every
     /// frame number on the roll is an integer. `DomainError::NotFound` when no
@@ -465,16 +466,38 @@ impl ShotService {
         // not be detected. A duplicate frame from two simultaneous calls is
         // still refused, because the unique constraint on a roll's frame number
         // rejects the second insert.
-        let expected = Self::suggest_next_frame(db, roll.id).await?;
+        let existing = Self::list_for_roll(db, roll.id).await?;
+        // An entry such as `21-24` stands for every frame in the range, so the
+        // next frame follows the range and a frame inside it is taken.
+        let after_ranges = existing
+            .iter()
+            .filter_map(|s| frame_range(&s.frame_number))
+            .map(|(_, last)| last + 1)
+            .max();
+        let suggested = Self::suggest_next_frame(db, roll.id).await?;
+        let expected = match (after_ranges, suggested.parse::<i64>()) {
+            (Some(after), Ok(next)) => after.max(next).to_string(),
+            _ => suggested,
+        };
         let frame = match input.counter_reading {
             Some(reading) => (reading - 1).to_string(),
             None => expected.clone(),
         };
 
-        let existing = Self::list_for_roll(db, roll.id).await?;
         if existing.iter().any(|s| same_frame(&s.frame_number, &frame)) {
             return Err(DomainError::Validation(format!(
                 "Frame {frame} is already logged on this roll. Nothing was logged."
+            )));
+        }
+        if let Ok(number) = frame.parse::<i64>()
+            && let Some(entry) = existing.iter().find(|s| {
+                frame_range(&s.frame_number)
+                    .is_some_and(|(first, last)| (first..=last).contains(&number))
+            })
+        {
+            return Err(DomainError::Validation(format!(
+                "Frame {frame} is covered by the entry {} on this roll. Nothing was logged.",
+                entry.frame_number.trim()
             )));
         }
 
@@ -660,6 +683,15 @@ impl ShotService {
             .count(db)
             .await
     }
+}
+
+/// The first and last frame of a label that names a range, such as `21-24`.
+/// Any other label, a single frame included, is `None`.
+fn frame_range(label: &str) -> Option<(i64, i64)> {
+    let (first, last) = label.trim().split_once('-')?;
+    let first = first.trim().parse::<i64>().ok()?;
+    let last = last.trim().parse::<i64>().ok()?;
+    (first <= last).then_some((first, last))
 }
 
 /// Whether two frame numbers name the same frame. Integers compare as

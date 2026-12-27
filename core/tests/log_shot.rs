@@ -657,3 +657,32 @@ async fn a_last_shot_without_a_lens_falls_through_to_the_roll_default() {
     assert_eq!(logged.frame_number, "3");
     assert_eq!(logged.lens_id, Some(eighty_five));
 }
+
+#[tokio::test]
+async fn a_frame_range_counts_as_every_frame_in_it() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db, None, None).await;
+    add_shot(&db, roll, "20", None).await;
+    add_shot(&db, roll, "21-24", None).await;
+
+    let message = validation(
+        ShotService::log_shot(&db, reading(roll, 23))
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(
+        message,
+        "Frame 22 is covered by the entry 21-24 on this roll. Nothing was logged."
+    );
+
+    let logged = ShotService::log_shot(
+        &db,
+        LogShot {
+            roll_id: roll,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(logged.frame_number, "25");
+}

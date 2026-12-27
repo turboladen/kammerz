@@ -118,6 +118,12 @@ or sets a cookie.
   the shot logged most recently. When that frame has no lens, the roll's default is used.
 - Only `load_roll` checks a new label against existing ones ignoring case. The web app can still
   store two labels that differ only in case, and the tools then refuse both until one is renamed.
+- A write tool whose read-back fails after the write replies `saved: true` with a note, not an
+  error, because an error would invite a retry of a write that already happened.
+- An entry such as `21-24` counts as every frame in the range: `log_shot` refuses a frame inside
+  it and continues after it.
+- Cameras and lenses are grouped for `(Copy N)` by exact spelling, as in the app. Two labels that
+  differ only in case stay unsuffixed, and the tools refuse both until one is renamed.
 - A phone app is a non-goal, because it would need a public HTTPS endpoint.
 - The tools that check and then write rely on schema uniqueness for the races that would create a
   row (a roll's frame number, one lab record per roll, the roll label) and on the catalog having a

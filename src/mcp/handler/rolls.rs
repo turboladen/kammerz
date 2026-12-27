@@ -15,7 +15,7 @@ use super::{KammerzMcp, Parameters, domain_result};
 use crate::mcp::{
     resolve,
     schemas::{ArchiveRollArgs, Event, FinishRollArgs, LoadRollArgs, RecordEventArgs},
-    view::{Day, Labels},
+    view::{Day, Labels, saved_reply},
 };
 
 #[tool_router(router = rolls_router, vis = "pub(super)")]
@@ -183,19 +183,21 @@ async fn record(
     let date = date.unwrap_or_else(today_string);
     let outcome = RollService::set_lifecycle_date(db, roll.id, which, &date, location).await?;
 
-    let after = reload(db, roll.id).await?;
-    let activity = after.activity();
-    let mut reply = json!({
-        "roll": after.roll_id,
-        "date": Day::parse(date.trim()),
-        "already_set": outcome == SetOutcome::AlreadySet,
-        "badge": activity.badge,
-        "done": activity.done,
+    let described = reload(db, roll.id).await.map(|after| {
+        let activity = after.activity();
+        let mut reply = json!({
+            "roll": after.roll_id,
+            "date": Day::parse(date.trim()),
+            "already_set": outcome == SetOutcome::AlreadySet,
+            "badge": activity.badge,
+            "done": activity.done,
+        });
+        if which == LifecycleDate::Archived {
+            reply["archive_location"] = json!(after.archive_location);
+        }
+        reply
     });
-    if which == LifecycleDate::Archived {
-        reply["archive_location"] = json!(after.archive_location);
-    }
-    Ok(reply)
+    saved_reply(&roll.roll_id, described)
 }
 
 async fn reload(db: &DatabaseConnection, id: i32) -> DomainResult<RollWithDetails> {

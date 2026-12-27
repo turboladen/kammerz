@@ -15,7 +15,7 @@ use crate::mcp::{
     normalize::{bare_aperture, bare_shutter},
     resolve,
     schemas::{LogShotArgs, UpdateShotArgs},
-    view::{Day, Labels, day_opt},
+    view::{Day, Labels, day_opt, saved_reply},
 };
 
 #[tool_router(router = shots_router, vis = "pub(super)")]
@@ -178,28 +178,32 @@ async fn update_shot(db: &DatabaseConnection, args: UpdateShotArgs) -> DomainRes
 
     let shot_id = ShotService::correct_shot(db, roll.id, &args.frame, correction).await?;
 
-    let shot = ShotService::get_by_id(db, shot_id)
-        .await?
-        .ok_or_else(|| DomainError::NotFound(format!("Shot {shot_id} not found")))?;
-    let labels = Labels::load(db).await?;
-    let lens = ShotService::get_lenses_for_shot(db, shot_id)
-        .await?
-        .first()
-        .and_then(|id| labels.lens(*id));
-    let badge = RollService::get_with_details(db, roll.id)
-        .await?
-        .map(|r| r.activity().badge);
-    Ok(json!({
-        "roll": roll.roll_id,
-        "frame": shot.frame_number,
-        "date": day_opt(shot.date.as_deref()),
-        "lens": lens,
-        "aperture": shot.aperture,
-        "shutter_speed": shot.shutter_speed,
-        "time": shot.time,
-        "location": shot.location,
-        "notes": shot.notes,
-        "changed": changed,
-        "badge": badge,
-    }))
+    let described = async {
+        let shot = ShotService::get_by_id(db, shot_id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("Shot {shot_id} not found")))?;
+        let labels = Labels::load(db).await?;
+        let lens = ShotService::get_lenses_for_shot(db, shot_id)
+            .await?
+            .first()
+            .and_then(|id| labels.lens(*id));
+        let badge = RollService::get_with_details(db, roll.id)
+            .await?
+            .map(|r| r.activity().badge);
+        Ok(json!({
+            "roll": roll.roll_id,
+            "frame": shot.frame_number,
+            "date": day_opt(shot.date.as_deref()),
+            "lens": lens,
+            "aperture": shot.aperture,
+            "shutter_speed": shot.shutter_speed,
+            "time": shot.time,
+            "location": shot.location,
+            "notes": shot.notes,
+            "changed": changed,
+            "badge": badge,
+        }))
+    }
+    .await;
+    saved_reply(&roll.roll_id, described)
 }
