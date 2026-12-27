@@ -15,7 +15,7 @@ use kammerz_core::services::{
     lens_service::LensService,
     roll_service::{RollService, RollWithDetails},
 };
-use sea_orm::DatabaseConnection;
+use sea_orm::{ActiveEnum, DatabaseConnection};
 
 /// The most known names a refusal lists.
 const KNOWN_CAP: usize = 20;
@@ -338,10 +338,17 @@ fn pick_film_stock(name: &str, stocks: Vec<film_stock::Model>) -> DomainResult<f
     // The speed is matched only as `ISO n`, and the words are matched against
     // a label without it, so a bare number such as `120` can name a format but
     // never a stock whose speed happens to be 120.
-    let (plain, iso) = split_iso(&wanted);
+    // A format in brackets, as the app's label writes it, is a request for
+    // that format and is never satisfied by the same number in a stock's name.
+    let (plain, iso, format) = split_iso(&wanted);
     let candidates: Vec<(&film_stock::Model, String)> = stocks
         .iter()
         .filter(|s| iso.is_none_or(|iso| s.iso == Some(iso)))
+        .filter(|s| {
+            format
+                .as_ref()
+                .is_none_or(|format| s.format.to_value().to_lowercase() == *format)
+        })
         .map(|s| (s, film_stock_label_of(&s.brand, &s.name, &s.format, None)))
         .collect();
     if candidates.is_empty() {
@@ -354,11 +361,14 @@ fn pick_film_stock(name: &str, stocks: Vec<film_stock::Model>) -> DomainResult<f
     pick("film stock", &plain, &candidates).map(|stock| (*stock).clone())
 }
 
-/// Splits a film stock query (in lower case) into its other words and the
-/// speed it names as `iso n`. Brackets and commas around either are dropped.
-fn split_iso(query: &str) -> (String, Option<i32>) {
+/// Splits a film stock query (in lower case) into its other words, the speed
+/// it names as `iso n`, and the format it names in an opening bracket, as in
+/// `(135, iso 400)` or `(120)`. Brackets and commas around the words are
+/// dropped.
+fn split_iso(query: &str) -> (String, Option<i32>, Option<String>) {
     let bare = |word: &str| word.trim_matches(['(', ')', ',']).to_string();
     let mut iso = None;
+    let mut format = None;
     let mut plain: Vec<String> = Vec::new();
     let mut words = query.split_whitespace().peekable();
     while let Some(word) = words.next() {
@@ -368,10 +378,13 @@ fn split_iso(query: &str) -> (String, Option<i32>) {
                 iso = Some(speed);
                 words.next();
             }
+            (value, _) if word.starts_with('(') && format.is_none() => {
+                format = Some(value.to_string());
+            }
             _ => plain.push(bare(word)),
         }
     }
-    (plain.join(" "), iso)
+    (plain.join(" "), iso, format)
 }
 
 /// The lab `name` refers to.
@@ -627,6 +640,19 @@ mod tests {
         ];
         assert_eq!(pick_film_stock("daylight 120", both.clone()).unwrap().id, 2);
         assert!(pick_film_stock("daylight", both).is_err());
+    }
+
+    #[test]
+    fn a_bracketed_format_is_matched_against_the_format_alone() {
+        let only_135 = vec![stock(1, "Classic 120", FilmFormat::F135, Some(400))];
+        assert!(pick_film_stock("Acme Classic 120 (120)", only_135.clone()).is_err());
+        assert_eq!(
+            pick_film_stock("Acme Classic 120 (135)", only_135.clone())
+                .unwrap()
+                .id,
+            1
+        );
+        assert_eq!(pick_film_stock("classic 120", only_135).unwrap().id, 1);
     }
 
     #[test]
