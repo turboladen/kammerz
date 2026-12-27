@@ -514,3 +514,56 @@ async fn load_roll_refuses_another_lens_on_a_fixed_lens_camera() {
     );
     assert_eq!(roll::Entity::find().count(&db).await.unwrap(), 0);
 }
+
+#[tokio::test]
+async fn load_roll_refuses_a_label_that_differs_only_in_case() {
+    let db = common::test_db().await;
+    let camera = new_camera(&db, mount(&db, false).await, None).await;
+    let stock = new_stock(&db, Some(36)).await;
+    let labeled = |label: &str| LoadRoll {
+        label: Some(label.to_string()),
+        ..load(camera, stock)
+    };
+    RollService::load_roll(&db, labeled("A-1")).await.unwrap();
+
+    let err = RollService::load_roll(&db, labeled(" a-1 "))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        validation_message(err),
+        "A roll is already labeled \"A-1\". Choose another label."
+    );
+    assert_eq!(roll::Entity::find().count(&db).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn load_roll_refuses_a_named_lens_when_the_fixed_lens_is_not_recorded() {
+    let db = common::test_db().await;
+    let mount_id = mount(&db, true).await;
+    let other = new_lens(&db, mount(&db, false).await).await;
+    let camera = new_camera(&db, mount_id, None).await;
+    let stock = new_stock(&db, Some(36)).await;
+
+    let err = RollService::load_roll(
+        &db,
+        LoadRoll {
+            lens_id: Some(other),
+            ..load(camera, stock)
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        validation_message(err),
+        "This camera has a fixed lens, but the catalog does not record which one. \
+         Set the camera's lens in the app."
+    );
+    assert_eq!(roll::Entity::find().count(&db).await.unwrap(), 0);
+
+    let id = RollService::load_roll(&db, load(camera, stock))
+        .await
+        .unwrap();
+    assert_eq!(roll_row(&db, id).await.lens_id, None);
+}

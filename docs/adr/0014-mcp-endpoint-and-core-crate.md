@@ -98,6 +98,15 @@ or sets a cookie.
   `Thornton Photo`. A word ending in a digit never matches a longer number: `50` matches `50mm` but
   not `500mm`, and `f/2` does not match `f/2.8`. A label equal to the query wins outright, and
   exactly one match is required.
+- A film stock's label ends with its format, as in `Kodak Portra 400 (135)`, because the catalog
+  holds the same stock in several formats and the format is the only thing that tells them apart.
+- An owned lens has the label the app's lens dropdowns give it. A sold lens is labeled `(sold)` and
+  numbered apart, so it never takes a copy number from an owned lens.
+- `load_roll` refuses a label that an existing roll has when case and surrounding whitespace are
+  ignored, because a roll is looked up that way.
+- A fixed-lens camera that records no lens refuses any named lens.
+- With no token configured, `/mcp` and the paths under it answer 404 ahead of the app's page
+  fallback.
 - A phone app is a non-goal, because it would need a public HTTPS endpoint.
 - The tools that check and then write rely on schema uniqueness for the races that would create a
   row (a roll's frame number, one lab record per roll, the roll label) and on the catalog having a

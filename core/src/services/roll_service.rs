@@ -6,7 +6,7 @@ use crate::error::{DomainError, DomainResult, OptionExt};
 use crate::friendly::{Op, friendly_txn_err};
 use crate::inputs::{CreateRoll, LoadRoll, UpdateRoll};
 use crate::patch::{now_string, today_string, trim_opt};
-use crate::services::camera_service::{CameraService, FIXED_LENS_REFUSAL};
+use crate::services::camera_service::CameraService;
 use crate::services::film_stock_service::FilmStockService;
 use crate::services::roll_event_service::RollEventService;
 use crate::services::shot_service::ShotService;
@@ -286,6 +286,27 @@ impl RollService {
         ))
         .all(db)
         .await
+    }
+
+    /// Refuses `label` when a roll already has it, ignoring case and
+    /// surrounding whitespace.
+    async fn refuse_label_in_use(db: &DatabaseConnection, label: &str) -> DomainResult<()> {
+        // A roll is looked up by label ignoring case, so two labels that differ
+        // only in case would leave both rolls unreachable by name. The unique
+        // index compares exactly and does not catch that.
+        let wanted = label.trim().to_lowercase();
+        let labels: Vec<String> = Roll::find()
+            .select_only()
+            .column(roll::Column::RollId)
+            .into_tuple()
+            .all(db)
+            .await?;
+        match labels.iter().find(|l| l.trim().to_lowercase() == wanted) {
+            Some(taken) => Err(DomainError::Validation(format!(
+                "A roll is already labeled \"{taken}\". Choose another label."
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// The rolls loaded in the camera that are still in the shooting phase,
@@ -691,8 +712,10 @@ impl RollService {
     /// # Errors
     ///
     /// `DomainError::NotFound` when the camera or the film stock does not
-    /// exist. `DomainError::Validation` when another lens is named on a
-    /// fixed-lens camera, and for the errors of [`RollService::create_roll`].
+    /// exist. `DomainError::Validation` when the lens fails
+    /// [`CameraService::check_named_lens`], when a roll already has the label
+    /// (ignoring case and surrounding whitespace), and for the errors of
+    /// [`RollService::create_roll`].
     pub async fn load_roll(db: &DatabaseConnection, input: LoadRoll) -> DomainResult<i32> {
         let camera = CameraService::get_by_id(db, input.camera_id)
             .await?
@@ -701,23 +724,19 @@ impl RollService {
             .await?
             .or_not_found("Film stock", input.film_stock_id)?;
         let mount = LensMount::find_by_id(camera.lens_mount_id).one(db).await?;
-        let fixed_lens = mount
-            .as_ref()
-            .and_then(|m| CameraService::fixed_lens_id(&camera, m));
-
-        let lens_id = match (fixed_lens, input.lens_id) {
-            (Some(fixed), Some(named)) if fixed != named => {
-                return Err(DomainError::Validation(FIXED_LENS_REFUSAL.to_string()));
-            }
-            (Some(fixed), _) => Some(fixed),
-            (None, Some(named)) => Some(named),
-            (None, None) => camera.default_lens_id,
+        let fixed_lens = match &mount {
+            Some(mount) => CameraService::check_named_lens(&camera, mount, input.lens_id)?,
+            None => None,
         };
+        let lens_id = fixed_lens.or(input.lens_id).or(camera.default_lens_id);
         let frame_count = input
             .frame_count
             .or(stock.exposure_count.filter(|&count| count > 1));
         let label = match input.label {
-            Some(label) => label,
+            Some(label) => {
+                Self::refuse_label_in_use(db, &label).await?;
+                label
+            }
             None => Self::suggest_id(db).await?,
         };
 

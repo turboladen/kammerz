@@ -87,7 +87,8 @@ pub(crate) struct UpdateShotArgs {
 pub(crate) struct LoadRollArgs {
     /// The camera the roll goes into, by name.
     pub camera: String,
-    /// The film stock, by name, such as `Kodak Portra 400`.
+    /// The film stock, by name, such as `Kodak Portra 400`. Add the format
+    /// (`135`, `120`, `4x5`) when the stock exists in more than one.
     pub film_stock: String,
     /// A lens name. Leave it out for the camera's fixed lens, else its default lens.
     pub lens: Option<String>,

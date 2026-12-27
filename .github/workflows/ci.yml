@@ -65,6 +65,7 @@ jobs:
           filters: |
             code:
               - 'src/**'
+              - 'core/**'
               - 'entity/**'
               - 'migration/**'
               - 'Cargo.toml'

@@ -41,7 +41,8 @@ your Kammerz runs on.
 ## Probe the endpoint
 
 Run these from the computer that runs Claude Desktop. Put the token in a shell variable first so it
-stays out of the commands you paste.
+stays out of the commands you paste. The probes pipe the header to `curl` (`-H @-`), so the token
+never appears in a process's arguments.
 
 ```bash
 read -r -s KAMMERZ_TOKEN   # paste the token, press Enter
@@ -55,14 +56,14 @@ curl -i -X POST http://kammerz.local/mcp \
 # 2. The right token with a Host that is not on the list: expect 403. Run this
 #    on the server (or over SSH) against the app's own port, because the reverse
 #    proxy routes by Host and answers a foreign Host itself, so Kammerz never sees it.
-curl -i -X POST http://localhost:3002/mcp -H 'Host: evil.example' \
-  -H "Authorization: Bearer $KAMMERZ_TOKEN" \
+printf 'Authorization: Bearer %s\n' "$KAMMERZ_TOKEN" |
+  curl -i -X POST http://localhost:3002/mcp -H 'Host: evil.example' -H @- \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -d "$BODY"
 
 # 3. The right token: expect 200 and a list of 17 tools.
-curl -i -X POST http://kammerz.local/mcp \
-  -H "Authorization: Bearer $KAMMERZ_TOKEN" \
+printf 'Authorization: Bearer %s\n' "$KAMMERZ_TOKEN" |
+  curl -i -X POST http://kammerz.local/mcp -H @- \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -d "$BODY"
 ```

@@ -16,6 +16,7 @@ mod view;
 
 use std::sync::Arc;
 
+use axum::http::StatusCode;
 use axum::{Router, middleware};
 use rmcp::transport::streamable_http_server::{
     session::local::LocalSessionManager,
@@ -69,8 +70,8 @@ pub fn router(db: DatabaseConnection, token_hash: String, extra_hosts: Option<&s
         ))
 }
 
-/// Nests [`router`] at `/mcp` when `config.mcp_token_hash` is set, and returns
-/// `app` unchanged otherwise.
+/// Nests [`router`] at `/mcp` when `config.mcp_token_hash` is set. Otherwise
+/// `/mcp` and every path under it answer 404, whatever fallback `app` has.
 pub fn mount(app: Router, db: &DatabaseConnection, config: &AppConfig) -> Router {
     match &config.mcp_token_hash {
         Some(hash) => app.nest(
@@ -81,7 +82,12 @@ pub fn mount(app: Router, db: &DatabaseConnection, config: &AppConfig) -> Router
                 config.mcp_allowed_hosts.as_deref(),
             ),
         ),
-        None => app,
+        // Without this route the app's page fallback would answer `/mcp` with
+        // the web app and a 200, which reads as a working endpoint.
+        None => app.nest(
+            "/mcp",
+            Router::new().fallback(|| async { StatusCode::NOT_FOUND }),
+        ),
     }
 }
 

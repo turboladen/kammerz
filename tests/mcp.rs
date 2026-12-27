@@ -283,16 +283,23 @@ async fn mcp_is_absent_without_a_token_hash() {
         mcp_token_hash: None,
         ..AppConfig::default()
     };
-    let app = kammerz::mcp::mount(Router::new(), &db, &config);
-    let sent = send(
-        &app,
-        "/mcp",
-        "localhost",
-        Some(&bearer(TEST_MCP_TOKEN)),
-        tools_list(),
-    )
-    .await;
-    assert_eq!(sent.status, StatusCode::NOT_FOUND);
+    // The server's app has a catch-all fallback that serves the web app for
+    // any page-like path. `/mcp` must not reach it.
+    let app = Router::new().fallback(|| async { (StatusCode::OK, "spa") });
+    let app = kammerz::mcp::mount(app, &db, &config);
+    for path in ["/mcp", "/mcp/anything"] {
+        let sent = send(
+            &app,
+            path,
+            "localhost",
+            Some(&bearer(TEST_MCP_TOKEN)),
+            tools_list(),
+        )
+        .await;
+        assert_eq!(sent.status, StatusCode::NOT_FOUND, "{path}");
+    }
+    let sent = send(&app, "/rolls", "localhost", None, tools_list()).await;
+    assert_eq!(sent.status, StatusCode::OK);
 }
 
 // The server mounts `/mcp` on an app that already has a catch-all fallback for
@@ -1078,7 +1085,7 @@ async fn new_stock(db: &DatabaseConnection, name: &str, exposures: Option<i32>) 
     .insert(db)
     .await
     .unwrap();
-    format!("Testfilm {name}")
+    format!("Testfilm {name} (135)")
 }
 
 async fn roll_count(db: &DatabaseConnection) -> usize {
@@ -1218,7 +1225,8 @@ async fn finish_roll_defaults_to_today_and_reports_the_new_badge() {
     assert_eq!(reply["date"]["weekday"], today.format("%A").to_string());
     assert_eq!(reply["already_set"], false);
     assert_eq!(reply["done"], false);
-    assert_ne!(reply["badge"], before["badge"], "{reply} {before}");
+    assert_eq!(before["roll"]["badge"], "Shooting", "{before}");
+    assert_eq!(reply["badge"], "To develop", "{reply}");
     assert_eq!(
         roll_columns(&db, roll).await.date_finished,
         Some(today.format("%Y-%m-%d").to_string())
@@ -1794,4 +1802,45 @@ async fn a_roll_label_that_matches_two_rolls_is_refused() {
         message.contains("Several rolls are labeled \"A-1\". Correct that in the app."),
         "{message}"
     );
+}
+
+#[tokio::test]
+async fn load_roll_tells_one_stock_in_two_formats_apart_by_format() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    new_stock(&db, "Twin 400", Some(36)).await;
+    let medium = entity::film_stock::ActiveModel {
+        brand: Set("Testfilm".into()),
+        name: Set("Twin 400".into()),
+        format: Set(entity::film_stock::FilmFormat::F120),
+        stock_type: Set(entity::film_stock::FilmStockType::ColorNegative),
+        created_at: Set("2026-01-01".into()),
+        updated_at: Set("2026-01-01".into()),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+
+    let refusal = common::mcp_call_err(
+        &app,
+        TEST_MCP_TOKEN,
+        "load_roll",
+        json!({ "camera": "Nikon F3", "film_stock": "Twin 400" }),
+    )
+    .await;
+    assert!(refusal.contains("Testfilm Twin 400 (120)"), "{refusal}");
+    assert!(refusal.contains("Testfilm Twin 400 (135)"), "{refusal}");
+    assert_eq!(roll_count(&db).await, 0);
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "load_roll",
+        json!({ "camera": "Nikon F3", "film_stock": "twin 400 120" }),
+    )
+    .await;
+    assert_eq!(reply["film_stock"], "Testfilm Twin 400 (120)");
+    let rolls = RollService::list_all_with_details(&db).await.unwrap();
+    assert_eq!(rolls[0].film_stock_id, Some(medium.id));
 }

@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use ::entity::{camera, film_stock, lens};
+use sea_orm::ActiveEnum;
 
 /// The identity of an item whose label may need a suffix to tell it apart from
 /// another item with the same label.
@@ -88,23 +89,32 @@ pub fn lens_label(lens: &lens::Model) -> String {
 }
 
 /// The label of each lens by id: [`lens_label`], with `(S/N x)` or `(Copy N)`
-/// added to lenses that share a name. Labels are unique across every lens
-/// passed in, sold ones included.
+/// added to lenses that share a name. An owned lens has the label the app's
+/// lens dropdowns give it. A sold lens has `(sold)` after its name, so labels
+/// are unique across every lens passed in.
 pub fn lens_labels(lenses: &[lens::Model]) -> HashMap<i32, String> {
-    // The app disambiguates only the lenses a photographer still owns. A sold
-    // lens stays a candidate here because old shots used it, so it must not
-    // share a label with an owned lens of the same name.
-    disambiguate(
+    // The app's dropdowns number only the lenses a photographer still owns. A
+    // sold lens stays a candidate here because old shots used it, and it is
+    // labeled apart so that it never takes a copy number from an owned lens.
+    let labeled = |sold: bool| -> Vec<Labeled<'_>> {
         lenses
             .iter()
+            .filter(|l| l.date_sold.as_deref().is_some_and(|d| !d.is_empty()) == sold)
             .map(|l| Labeled {
                 id: l.id,
-                label: lens_label(l),
+                label: if sold {
+                    format!("{} (sold)", lens_label(l))
+                } else {
+                    lens_label(l)
+                },
                 serial_number: l.serial_number.as_deref(),
                 created_at: &l.created_at,
             })
-            .collect(),
-    )
+            .collect()
+    };
+    let mut labels = disambiguate(labeled(false));
+    labels.extend(disambiguate(labeled(true)));
+    labels
 }
 
 /// A film stock's name: `brand name`, or just the name when the brand is empty.
@@ -112,9 +122,11 @@ pub fn film_stock_name(brand: &str, name: &str) -> String {
     format!("{brand} {name}").trim().to_string()
 }
 
-/// A film stock's name as the app shows it.
+/// A film stock's name followed by its format, such as `Kodak Portra 400 (135)`.
+/// The format is part of the label because the same stock exists in several.
 pub fn film_stock_label(stock: &film_stock::Model) -> String {
-    film_stock_name(&stock.brand, &stock.name)
+    let format = stock.format.to_value();
+    format!("{} ({format})", film_stock_name(&stock.brand, &stock.name))
 }
 
 #[cfg(test)]
@@ -258,12 +270,29 @@ mod tests {
     }
 
     #[test]
-    fn a_sold_duplicate_still_gets_a_distinct_label() {
+    fn a_sold_duplicate_is_labeled_sold_and_the_owned_lens_keeps_its_name() {
         let owned = lens(1, "Nikon", Some("Nikkor 50mm"), None, None);
         let mut sold = lens(2, "Nikon", Some("Nikkor 50mm"), None, None);
         sold.date_sold = Some("2026-02-01".into());
         let m = lens_labels(&[owned, sold]);
-        assert_ne!(m[&1], m[&2]);
+        assert_eq!(m[&1], "Nikon Nikkor 50mm");
+        assert_eq!(m[&2], "Nikon Nikkor 50mm (sold)");
+    }
+
+    #[test]
+    fn a_sold_lens_does_not_take_a_copy_number_from_the_owned_ones() {
+        // The oldest of three identical lenses was sold. The two owned ones are
+        // numbered as the app's dropdown numbers them.
+        let mut sold = lens(1, "Nikon", Some("Nikkor 50mm"), None, None);
+        sold.date_sold = Some("2026-02-01".into());
+        sold.created_at = "2025-01-01".into();
+        let mut older = lens(2, "Nikon", Some("Nikkor 50mm"), None, None);
+        older.created_at = "2025-06-01".into();
+        let newer = lens(3, "Nikon", Some("Nikkor 50mm"), None, None);
+        let m = lens_labels(&[sold, older, newer]);
+        assert_eq!(m[&1], "Nikon Nikkor 50mm (sold)");
+        assert_eq!(m[&2], "Nikon Nikkor 50mm (Copy 1)");
+        assert_eq!(m[&3], "Nikon Nikkor 50mm (Copy 2)");
     }
 
     #[test]
@@ -273,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn film_stock_label_is_brand_and_name() {
+    fn film_stock_label_is_brand_name_and_format() {
         let stock = film_stock::Model {
             id: 1,
             brand: "Kodak".into(),
@@ -286,6 +315,6 @@ mod tests {
             created_at: "2026-01-01".into(),
             updated_at: "2026-01-01".into(),
         };
-        assert_eq!(film_stock_label(&stock), "Kodak Portra 400");
+        assert_eq!(film_stock_label(&stock), "Kodak Portra 400 (135)");
     }
 }

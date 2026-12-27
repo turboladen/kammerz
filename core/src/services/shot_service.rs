@@ -6,14 +6,14 @@ use crate::error::{DbOptionExt, DomainError, DomainResult, OptionExt};
 use crate::friendly::{Op, friendly_txn_err};
 use crate::inputs::{CreateShot, LogShot, LoggedShot, ShotCorrection, UpdateShot};
 use crate::patch::{now_string, today_string, trim, trim_opt};
-use crate::services::camera_service::{CameraService, FIXED_LENS_REFUSAL};
+use crate::services::camera_service::CameraService;
 use crate::services::roll_event_service::RollEventService;
 use crate::services::roll_service::{RollService, RollWithDetails};
 use crate::validate::{
     require_nonempty, validate_date_opt, validate_lat, validate_lon, validate_time,
 };
-use ::entity::camera::Entity as Camera;
-use ::entity::lens_mount::Entity as LensMount;
+use ::entity::camera::{self, Entity as Camera};
+use ::entity::lens_mount::{self, Entity as LensMount};
 use ::entity::roll_event::{RefKind, RollEventType};
 use ::entity::shot::{self, Entity as Shot};
 use ::entity::shot_lens::{self, Entity as ShotLens};
@@ -401,16 +401,36 @@ impl ShotService {
         db: &DatabaseConnection,
         roll: &RollWithDetails,
     ) -> DomainResult<Option<i32>> {
+        Ok(Self::camera_and_mount(db, roll)
+            .await?
+            .and_then(|(camera, mount)| CameraService::fixed_lens_id(&camera, &mount)))
+    }
+
+    /// Applies [`CameraService::check_named_lens`] to the roll's camera. A roll
+    /// without a camera accepts any lens.
+    async fn check_named_lens(
+        db: &DatabaseConnection,
+        roll: &RollWithDetails,
+        named: Option<i32>,
+    ) -> DomainResult<()> {
+        if let Some((camera, mount)) = Self::camera_and_mount(db, roll).await? {
+            CameraService::check_named_lens(&camera, &mount, named)?;
+        }
+        Ok(())
+    }
+
+    async fn camera_and_mount(
+        db: &DatabaseConnection,
+        roll: &RollWithDetails,
+    ) -> DomainResult<Option<(camera::Model, lens_mount::Model)>> {
         let Some(camera_id) = roll.camera_id else {
             return Ok(None);
         };
         let Some(camera) = Camera::find_by_id(camera_id).one(db).await? else {
             return Ok(None);
         };
-        let Some(mount) = LensMount::find_by_id(camera.lens_mount_id).one(db).await? else {
-            return Ok(None);
-        };
-        Ok(CameraService::fixed_lens_id(&camera, &mount))
+        let mount = LensMount::find_by_id(camera.lens_mount_id).one(db).await?;
+        Ok(mount.map(|mount| (camera, mount)))
     }
 
     /// Logs a shot from a frame counter reading. The shot's frame is the
@@ -468,12 +488,7 @@ impl ShotService {
             )));
         }
 
-        let fixed = Self::fixed_lens_of(db, &roll).await?;
-        if let (Some(fixed), Some(named)) = (fixed, input.lens_id)
-            && fixed != named
-        {
-            return Err(DomainError::Validation(FIXED_LENS_REFUSAL.to_string()));
-        }
+        Self::check_named_lens(db, &roll, input.lens_id).await?;
 
         let lens_id = match input.lens_id {
             Some(id) => Some(id),
@@ -578,12 +593,7 @@ impl ShotService {
             )));
         }
 
-        if let (Some(fixed), Some(named)) =
-            (Self::fixed_lens_of(db, &roll).await?, correction.lens_id)
-            && fixed != named
-        {
-            return Err(DomainError::Validation(FIXED_LENS_REFUSAL.to_string()));
-        }
+        Self::check_named_lens(db, &roll, correction.lens_id).await?;
 
         let id = target.id;
         // An omitted lens maps to `None`, which `update_shot` reads as "leave

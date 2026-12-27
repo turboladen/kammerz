@@ -540,3 +540,46 @@ async fn shooting_rolls_for_camera_returns_only_rolls_still_shooting_in_that_cam
     let labels: Vec<&str> = rolls.iter().map(|r| r.roll_id.as_str()).collect();
     assert_eq!(labels, ["A-shooting", "B-shooting"]);
 }
+
+#[tokio::test]
+async fn a_fixed_lens_camera_with_no_recorded_lens_refuses_a_named_lens() {
+    let db = common::test_db().await;
+    let fixed_mount = mount_named(&db, "Fixed Lens").await;
+    let stranger = new_lens(&db, "Stranger", fixed_mount).await;
+    let camera = new_camera(&db, fixed_mount, None).await;
+    let roll = new_roll(&db, Some(camera), None).await;
+
+    let message = validation(
+        ShotService::log_shot(
+            &db,
+            LogShot {
+                roll_id: roll,
+                lens_id: Some(stranger),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err(),
+    );
+    assert!(
+        message.starts_with("This camera has a fixed lens, but the catalog does not record"),
+        "{message}"
+    );
+    assert!(
+        ShotService::list_for_roll(&db, roll)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let logged = ShotService::log_shot(
+        &db,
+        LogShot {
+            roll_id: roll,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(logged.lens_id, None);
+}
