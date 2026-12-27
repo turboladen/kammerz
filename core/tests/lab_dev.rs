@@ -563,7 +563,7 @@ async fn record_return_refuses_a_pickup_on_a_waived_record_and_writes_nothing() 
 }
 
 #[tokio::test]
-async fn record_return_treats_a_blank_pickup_as_omitted() {
+async fn record_return_refuses_a_blank_pickup_and_writes_nothing() {
     let db = common::test_db().await;
     let roll = dropped_off_roll(&db).await;
     DevelopmentService::record_return(&db, roll, lab_return("2026-12-27"))
@@ -572,17 +572,19 @@ async fn record_return_treats_a_blank_pickup_as_omitted() {
     let before = lab_record(&db, roll).await;
 
     for blank in ["", "   "] {
-        let outcome = DevelopmentService::record_return(
+        // A first cost in the same call is not saved either.
+        let err = DevelopmentService::record_return(
             &db,
             roll,
             LabReturn {
                 date_negatives_picked_up: Some(blank.to_string()),
+                cost: Some(14.5),
                 ..lab_return("2026-12-27")
             },
         )
         .await
-        .unwrap();
-        assert_eq!(outcome, SetOutcome::AlreadySet);
+        .unwrap_err();
+        assert_eq!(message(err), "negatives_picked_up: use YYYY-MM-DD");
     }
     assert_eq!(lab_record(&db, roll).await, before);
 }

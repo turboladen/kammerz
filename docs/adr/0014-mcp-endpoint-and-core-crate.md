@@ -115,7 +115,8 @@ or sets a cookie.
   fallback.
 - `archive_roll` refuses a location that differs from the stored one, and with the stored date
   again it records a first location.
-- A tool that records a dated fact refuses a blank date.
+- A tool that records a dated fact refuses a blank date, the pickup date of `record_lab_return`
+  included.
 - `update_shot` refuses to change the lens of a shot that has more than one, because it names a
   single lens and would drop the others.
 - `log_shot` by camera picks the camera's one roll in the shooting phase, including a roll with no
@@ -125,7 +126,8 @@ or sets a cookie.
 - Only `load_roll` checks a new label against existing ones ignoring case. The web app can still
   store two labels that differ only in case, and the tools then refuse both until one is renamed.
 - A write tool whose read-back fails after the write replies `saved: true` with a note, not an
-  error, because an error would invite a retry of a write that already happened.
+  error, because an error would invite a retry of a write that already happened. `load_roll` and
+  `log_shot` keep the rest of their reply and add the note.
 - An entry such as `21-24` counts as every frame in the range: `log_shot` and `update_shot` refuse
   a frame inside it, and `log_shot` continues after it.
 - Cameras and lenses are grouped for `(Copy N)` by exact spelling, as in the app. Two labels that

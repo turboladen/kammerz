@@ -15,7 +15,7 @@ use super::{KammerzMcp, Parameters, domain_result};
 use crate::mcp::{
     resolve,
     schemas::{ArchiveRollArgs, Event, FinishRollArgs, LoadRollArgs, RecordEventArgs},
-    view::{Day, Labels, saved_reply},
+    view::{Day, Labels, saved_reply, with_badge},
 };
 
 #[tool_router(router = rolls_router, vis = "pub(super)")]
@@ -146,17 +146,16 @@ async fn load_roll(db: &DatabaseConnection, args: LoadRollArgs) -> DomainResult<
 
     let badge = reload(db, loaded.id)
         .await
-        .ok()
         .map(|roll| roll.activity().badge);
-    Ok(json!({
+    let reply = json!({
         "roll": loaded.label,
         "date": Day::parse(&loaded.date),
         "camera": labels.camera(camera.id),
         "film_stock": film_stock_label(&stock),
         "lens": loaded.lens_id.and_then(|lens| labels.lens(lens)),
         "frame_count": loaded.frame_count,
-        "badge": badge,
-    }))
+    });
+    Ok(with_badge(reply, badge))
 }
 
 async fn archive_roll(db: &DatabaseConnection, args: ArchiveRollArgs) -> DomainResult<Value> {

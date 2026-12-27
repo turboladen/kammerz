@@ -407,12 +407,10 @@ impl DevelopmentService {
             Some(date) => Some(require_date("date", date)?),
             None => None,
         };
-        // A blank pickup date counts as omitted.
-        let pickup = input
-            .date_negatives_picked_up
-            .map(|d| d.trim().to_string())
-            .filter(|d| !d.is_empty());
-        validate_date_opt("negatives_picked_up", &pickup)?;
+        let pickup = match &input.date_negatives_picked_up {
+            Some(date) => Some(require_date("negatives_picked_up", date)?),
+            None => None,
+        };
         validate_non_negative_f64("cost", input.cost)?;
 
         // The read, the comparisons and the write are separate statements, not

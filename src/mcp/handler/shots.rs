@@ -15,7 +15,7 @@ use crate::mcp::{
     normalize::{bare_aperture, bare_shutter},
     resolve,
     schemas::{LogShotArgs, UpdateShotArgs},
-    view::{Day, Labels, day_opt, saved_reply},
+    view::{Day, Labels, day_opt, saved_reply, with_badge},
 };
 
 #[tool_router(router = shots_router, vis = "pub(super)")]
@@ -106,16 +106,18 @@ async fn log_shot(db: &DatabaseConnection, args: LogShotArgs) -> DomainResult<Va
     // into the shooting phase.
     let badge = RollService::get_with_details(db, roll.id)
         .await
-        .ok()
-        .flatten()
+        .map_err(DomainError::from)
+        .and_then(|found| {
+            found.ok_or_else(|| DomainError::NotFound(format!("Roll {} not found", roll.id)))
+        })
         .map(|r| r.activity().badge);
-    Ok(json!({
+    let reply = json!({
         "roll": roll.roll_id,
         "frame": logged.frame_number,
         "date": Day::parse(&logged.date),
         "lens": logged.lens_id.and_then(|id| labels.lens(id)),
-        "badge": badge,
-    }))
+    });
+    Ok(with_badge(reply, badge))
 }
 
 /// The one roll in the shooting phase that is loaded in the camera `name`

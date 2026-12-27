@@ -139,6 +139,25 @@ impl From<NaiveDate> for Day {
     }
 }
 
+/// Completes a write tool's reply with the roll's badge, read after the write.
+/// When that read failed, the reply keeps what the write returned and says the
+/// change was saved, as [`saved_reply`] does.
+pub(crate) fn with_badge(mut reply: Value, badge: DomainResult<String>) -> Value {
+    match badge {
+        Ok(badge) => reply["badge"] = Value::String(badge),
+        Err(error) => {
+            tracing::warn!(%error, "a write was stored but its badge could not be read");
+            reply["badge"] = Value::Null;
+            reply["saved"] = Value::Bool(true);
+            reply["note"] = Value::String(
+                "The change was saved, but reading the roll back failed. Use get_roll to see it."
+                    .to_string(),
+            );
+        }
+    }
+    reply
+}
+
 /// The reply of a write tool, given the outcome of reading the result back.
 /// The write is already stored, so a failed read is not an error: the caller
 /// is told the change was saved and to read the roll.
@@ -186,6 +205,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(failed["roll"], "A-1");
+        assert_eq!(failed["saved"], true);
+        assert!(failed["note"].as_str().unwrap().contains("get_roll"));
+    }
+
+    #[test]
+    fn with_badge_keeps_the_reply_and_notes_a_failed_read() {
+        let reply = serde_json::json!({ "roll": "A-1", "frame": "5" });
+        let ok = super::with_badge(reply.clone(), Ok("Shooting".to_string()));
+        assert_eq!(ok["badge"], "Shooting");
+        assert!(ok.get("saved").is_none());
+
+        let failed = super::with_badge(
+            reply,
+            Err(kammerz_core::error::DomainError::NotFound("gone".into())),
+        );
+        assert_eq!(failed["frame"], "5");
+        assert_eq!(failed["badge"], serde_json::Value::Null);
         assert_eq!(failed["saved"], true);
         assert!(failed["note"].as_str().unwrap().contains("get_roll"));
     }
