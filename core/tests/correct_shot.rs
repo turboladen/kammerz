@@ -399,3 +399,31 @@ async fn a_lens_correction_on_a_shot_with_two_lenses_is_refused() {
         2
     );
 }
+
+#[tokio::test]
+async fn renumbering_onto_a_frame_inside_a_range_is_refused() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db, None).await;
+    let id = add_shot(&db, roll, "20", None).await;
+    add_shot(&db, roll, "21-24", None).await;
+
+    let message = refusal(
+        ShotService::correct_shot(
+            &db,
+            roll,
+            "20",
+            ShotCorrection {
+                new_frame: Some("22".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err(),
+    );
+    assert_eq!(
+        message,
+        "Frame 22 is covered by the entry 21-24 on this roll."
+    );
+    let shot = ShotService::get_by_id(&db, id).await.unwrap().unwrap();
+    assert_eq!(shot.frame_number, "20");
+}

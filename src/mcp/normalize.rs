@@ -8,6 +8,7 @@ pub(crate) fn bare_aperture(value: &str) -> String {
     let Some(rest) = trimmed.strip_prefix(['f', 'F']) else {
         return trimmed.to_string();
     };
+    let rest = rest.trim_start();
     let rest = rest.strip_prefix('/').unwrap_or(rest).trim_start();
     // An f-number may start with its decimal point, as in `f/.95`.
     let digits = rest.strip_prefix('.').unwrap_or(rest);
@@ -49,7 +50,9 @@ mod tests {
 
     #[test]
     fn aperture_loses_its_f_prefix_in_any_spelling() {
-        for spoken in ["f/2.8", "F2.8", "f 2.8", " f/2.8 ", "F/2.8", "2.8"] {
+        for spoken in [
+            "f/2.8", "F2.8", "f 2.8", " f/2.8 ", "F/2.8", "2.8", "f / 2.8",
+        ] {
             assert_eq!(bare_aperture(spoken), "2.8", "{spoken}");
         }
     }

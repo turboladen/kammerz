@@ -28,7 +28,9 @@ impl KammerzMcp {
                        camera when exactly one roll in the shooting phase is loaded in it. A \
                        frame that is already logged, or that is not the next expected frame \
                        (ahead or behind it), is refused and nothing is logged; set \
-                       `confirm_gap` only after the owner confirms which frame is right. Without a lens the tool uses the camera's fixed \
+                       `confirm_gap` only after the owner confirms which frame is right. The \
+                       expected-frame check is skipped on a roll with an entry that is neither \
+                       a frame number nor a range such as `21-24`. Without a lens the tool uses the camera's fixed \
                        lens, else the roll's last-used lens, else the roll's or camera's \
                        default. Without a date it uses today. Aperture and shutter speed are \
                        stored bare, so `f/2.8` and `1/125s` become `2.8` and `1/125`.",

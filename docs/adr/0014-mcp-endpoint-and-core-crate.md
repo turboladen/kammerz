@@ -98,8 +98,11 @@ or sets a cookie.
   `Thornton Photo`. A word ending in a digit never matches a longer number: `50` matches `50mm` but
   not `500mm`, and `f/2` does not match `f/2.8`. A label equal to the query wins outright, and
   exactly one match is required.
-- A film stock's label ends with its format, as in `Kodak Portra 400 (135)`, because the catalog
-  holds the same stock in several formats and the format is the only thing that tells them apart.
+- A film stock's label is the one the app's roll form shows, `Kodak Portra 400 (135, ISO 400)`.
+  The catalog holds the same stock in several formats, and the format is the only thing that tells
+  them apart.
+- The number in a `(Copy N)` or `(S/N x)` suffix matches only a name that says `copy`, `s/n`, `sn`,
+  `serial` or `sold`, so `Nikon F 3` never selects `Nikon F (Copy 3)`.
 - An owned lens has the label the app's lens dropdowns give it. A sold lens is labeled `(sold)` and
   numbered apart, so it never takes a copy number from an owned lens.
 - `load_roll` refuses a label that an existing roll has when case and surrounding whitespace are
@@ -120,8 +123,8 @@ or sets a cookie.
   store two labels that differ only in case, and the tools then refuse both until one is renamed.
 - A write tool whose read-back fails after the write replies `saved: true` with a note, not an
   error, because an error would invite a retry of a write that already happened.
-- An entry such as `21-24` counts as every frame in the range: `log_shot` refuses a frame inside
-  it and continues after it.
+- An entry such as `21-24` counts as every frame in the range: `log_shot` and `update_shot` refuse
+  a frame inside it, and `log_shot` continues after it.
 - Cameras and lenses are grouped for `(Copy N)` by exact spelling, as in the app. Two labels that
   differ only in case stay unsuffixed, and the tools refuse both until one is renamed.
 - A phone app is a non-goal, because it would need a public HTTPS endpoint.

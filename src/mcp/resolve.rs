@@ -27,7 +27,8 @@ const KNOWN_CAP: usize = 20;
 /// label token or is a prefix of one, except that a word ending in a digit never
 /// matches a longer number: `50` matches `50mm` but not `500mm`, and `2` does
 /// not match `2.8`. A word holding other punctuation (`f/2.8`) matches a run of
-/// consecutive label tokens.
+/// consecutive label tokens. The `(Copy N)`, `(S/N x)` and `(sold)` suffixes
+/// take part only when the query says `copy`, `s/n`, `sn`, `serial` or `sold`.
 ///
 /// # Errors
 ///
@@ -46,6 +47,21 @@ pub(crate) fn pick<'a, T>(
         .filter(|word| !word.is_empty())
         .collect();
 
+    // The number in `(Copy 2)` or `(S/N 1234)` is not part of the name, so it
+    // counts only for a query that asks for a copy, a serial or a sold item.
+    let names_a_suffix = wanted.contains("s/n")
+        || words
+            .iter()
+            .flatten()
+            .any(|token| matches!(*token, "copy" | "serial" | "sn" | "sold"));
+
+    // `serial` and `sn` only announce the serial number that follows; the
+    // label spells it `S/N`, so they have nothing of their own to match.
+    let words: Vec<Vec<&str>> = words
+        .into_iter()
+        .filter(|word| !matches!(word.as_slice(), ["serial"] | ["sn"]))
+        .collect();
+
     let exact: Vec<&(T, String)> = candidates
         .iter()
         .filter(|(_, label)| label.to_lowercase() == wanted)
@@ -56,7 +72,13 @@ pub(crate) fn pick<'a, T>(
         candidates
             .iter()
             .filter(|(_, label)| {
-                let label = with_leading_zeros(&label.to_lowercase());
+                let label = label.to_lowercase();
+                let label = if names_a_suffix {
+                    label.as_str()
+                } else {
+                    without_generated_suffix(&label)
+                };
+                let label = with_leading_zeros(label);
                 let label_tokens = tokens(&label);
                 words.iter().all(|word| word_matches(word, &label_tokens))
             })
@@ -77,6 +99,21 @@ pub(crate) fn pick<'a, T>(
             )))
         }
     }
+}
+
+/// `label` (in lower case) without the `(copy n)`, `(s/n x)` and `(sold)`
+/// suffixes that tell items with the same name apart.
+fn without_generated_suffix(label: &str) -> &str {
+    let mut base = label.trim_end();
+    while base.ends_with(')')
+        && let Some(open) = base.rfind(" (")
+        && ["(copy ", "(s/n ", "(sold)"]
+            .iter()
+            .any(|suffix| base[open + 1..].starts_with(suffix))
+    {
+        base = base[..open].trim_end();
+    }
+    base
 }
 
 /// `text` with a `0` put before every decimal that starts with its point, so
@@ -425,6 +462,39 @@ mod tests {
         assert_eq!(*pick("lens", "95", &c).unwrap(), 1);
         let only_focal = named(&["Example 95mm f/4"]);
         assert!(pick("lens", ".95", &only_focal).is_err());
+    }
+
+    #[test]
+    fn pick_keeps_a_copy_number_out_of_ordinary_matching() {
+        let lenses = named(&["Nikkor 50mm f/2.8 (Copy 1)", "Nikkor 50mm f/2.8 (Copy 2)"]);
+        assert!(pick("lens", "Nikkor 50mm f 2", &lenses).is_err());
+        assert_eq!(*pick("lens", "nikkor 50mm copy 2", &lenses).unwrap(), 1);
+        assert_eq!(
+            *pick("lens", "Nikkor 50mm f/2.8 (Copy 1)", &lenses).unwrap(),
+            0
+        );
+
+        let cameras = named(&[
+            "Nikon F3",
+            "Nikon F (Copy 1)",
+            "Nikon F (Copy 2)",
+            "Nikon F (Copy 3)",
+        ]);
+        assert!(pick("camera", "Nikon F 3", &cameras).is_err());
+    }
+
+    #[test]
+    fn pick_matches_a_serial_or_a_sold_item_only_when_asked() {
+        let c = named(&[
+            "Nikon F3 (S/N 1234)",
+            "Nikon F3 (S/N 9876)",
+            "Leica M6 (sold)",
+        ]);
+        assert!(pick("camera", "f3 1234", &c).is_err());
+        assert_eq!(*pick("camera", "f3 s/n 1234", &c).unwrap(), 0);
+        assert_eq!(*pick("camera", "f3 serial 9876", &c).unwrap(), 1);
+        assert_eq!(*pick("camera", "m6", &c).unwrap(), 2);
+        assert_eq!(*pick("camera", "m6 sold", &c).unwrap(), 2);
     }
 
     #[test]

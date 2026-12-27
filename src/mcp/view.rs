@@ -81,6 +81,12 @@ pub(crate) struct RollSummary {
     pub last_frame: Option<String>,
     pub loaded: Option<Day>,
     pub finished: Option<Day>,
+    pub scan_started: Option<Day>,
+    pub scanned: Option<Day>,
+    pub post_processing_started: Option<Day>,
+    pub post_processed: Option<Day>,
+    pub archived: Option<Day>,
+    pub archive_location: Option<String>,
 }
 
 impl RollSummary {
@@ -92,7 +98,7 @@ impl RollSummary {
             film_stock: roll.film_stock_brand.as_deref().map(|brand| {
                 let name = roll.film_stock_name.as_deref().unwrap_or("");
                 match &roll.film_stock_format {
-                    Some(format) => film_stock_label_of(brand, name, format),
+                    Some(format) => film_stock_label_of(brand, name, format, roll.film_stock_iso),
                     None => film_stock_name(brand, name),
                 }
             }),
@@ -104,6 +110,12 @@ impl RollSummary {
             last_frame: labels.last_frames.get(&roll.id).cloned(),
             loaded: day_opt(roll.date_loaded.as_deref()),
             finished: day_opt(roll.date_finished.as_deref()),
+            scan_started: day_opt(roll.scan_started.as_deref()),
+            scanned: day_opt(roll.date_scanned.as_deref()),
+            post_processing_started: day_opt(roll.post_processing_started.as_deref()),
+            post_processed: day_opt(roll.date_post_processed.as_deref()),
+            archived: day_opt(roll.date_archived.as_deref()),
+            archive_location: roll.archive_location.clone(),
         }
     }
 }

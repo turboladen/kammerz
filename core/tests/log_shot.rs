@@ -686,3 +686,22 @@ async fn a_frame_range_counts_as_every_frame_in_it() {
     .unwrap();
     assert_eq!(logged.frame_number, "25");
 }
+
+#[tokio::test]
+async fn a_reading_past_a_range_is_a_gap_until_confirmed() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db, None, None).await;
+    add_shot(&db, roll, "21-24", None).await;
+
+    let message = validation(
+        ShotService::log_shot(&db, reading(roll, 31))
+            .await
+            .unwrap_err(),
+    );
+    assert!(
+        message.starts_with("The counter implies frame 30, but the catalog expects frame 25."),
+        "{message}"
+    );
+    let logged = ShotService::log_shot(&db, reading(roll, 26)).await.unwrap();
+    assert_eq!(logged.frame_number, "25");
+}

@@ -766,7 +766,10 @@ async fn log_shot_rejects_an_unknown_argument() {
 async fn log_shot_reply_carries_the_date_with_its_weekday_and_the_badge() {
     let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
     let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
-    new_roll_on(&db, "A-1", camera, "2026-12-01", None).await;
+    // With no load date and no shots the roll has not started shooting, so the
+    // first shot changes its badge.
+    new_roll_on(&db, "A-1", camera, "", None).await;
+    let before = mcp_call(&app, TEST_MCP_TOKEN, "get_roll", json!({ "roll": "A-1" })).await;
 
     let reply = mcp_call(
         &app,
@@ -780,6 +783,27 @@ async fn log_shot_reply_carries_the_date_with_its_weekday_and_the_badge() {
     assert_eq!(reply["lens"], Value::Null);
     let detail = mcp_call(&app, TEST_MCP_TOKEN, "get_roll", json!({ "roll": "A-1" })).await;
     assert_eq!(reply["badge"], detail["roll"]["badge"]);
+    assert_eq!(reply["badge"], "Shooting");
+    assert_ne!(before["roll"]["badge"], "Shooting", "{before}");
+}
+
+#[tokio::test]
+async fn get_roll_shows_the_archive_date_and_location() {
+    let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
+    let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
+    new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
+    mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "archive_roll",
+        json!({ "roll": "A-1", "date": "2026-12-07", "location": "Binder 3" }),
+    )
+    .await;
+
+    let detail = mcp_call(&app, TEST_MCP_TOKEN, "get_roll", json!({ "roll": "A-1" })).await;
+    assert_eq!(detail["roll"]["archived"]["date"], "2026-12-07");
+    assert_eq!(detail["roll"]["archive_location"], "Binder 3");
+    assert_eq!(detail["roll"]["finished"]["date"], "2026-12-01");
 }
 
 #[tokio::test]

@@ -126,16 +126,26 @@ pub fn film_stock_name(brand: &str, name: &str) -> String {
     format!("{brand} {name}").trim().to_string()
 }
 
-/// A film stock's name followed by its format, such as `Kodak Portra 400 (135)`.
+/// A film stock's label as the app's roll form shows it: the name, then the
+/// format and the ISO when it has one, such as `Kodak Portra 400 (135, ISO 400)`.
 /// The format is part of the label because the same stock exists in several.
 pub fn film_stock_label(stock: &film_stock::Model) -> String {
-    film_stock_label_of(&stock.brand, &stock.name, &stock.format)
+    film_stock_label_of(&stock.brand, &stock.name, &stock.format, stock.iso)
 }
 
-/// [`film_stock_label`] from a stock's brand, name and format.
-pub fn film_stock_label_of(brand: &str, name: &str, format: &FilmFormat) -> String {
+/// [`film_stock_label`] from a stock's brand, name, format and ISO.
+pub fn film_stock_label_of(
+    brand: &str,
+    name: &str,
+    format: &FilmFormat,
+    iso: Option<i32>,
+) -> String {
     let format = format.to_value();
-    format!("{} ({format})", film_stock_name(brand, name))
+    let name = film_stock_name(brand, name);
+    match iso {
+        Some(iso) => format!("{name} ({format}, ISO {iso})"),
+        None => format!("{name} ({format})"),
+    }
 }
 
 #[cfg(test)]
@@ -323,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    fn film_stock_label_is_brand_name_and_format() {
+    fn film_stock_label_is_the_name_then_format_and_iso() {
         let stock = film_stock::Model {
             id: 1,
             brand: "Kodak".into(),
@@ -336,6 +346,10 @@ mod tests {
             created_at: "2026-01-01".into(),
             updated_at: "2026-01-01".into(),
         };
-        assert_eq!(film_stock_label(&stock), "Kodak Portra 400 (135)");
+        assert_eq!(film_stock_label(&stock), "Kodak Portra 400 (135, ISO 400)");
+        assert_eq!(
+            film_stock_label_of("Kodak", "Portra 400", &FilmFormat::F120, None),
+            "Kodak Portra 400 (120)"
+        );
     }
 }

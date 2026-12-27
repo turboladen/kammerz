@@ -450,7 +450,7 @@ impl ShotService {
     /// the frame differs from the next expected one
     /// (ahead or behind it) without `confirm_gap`, or a lens other than the camera's fixed lens
     /// is named. The gap check applies only when a reading is given and every
-    /// frame number on the roll is an integer. `DomainError::NotFound` when no
+    /// entry on the roll is a frame number or a range of them. `DomainError::NotFound` when no
     /// roll has the id. Any error [`Self::create_shot`] reports.
     pub async fn log_shot(db: &DatabaseConnection, input: LogShot) -> DomainResult<LoggedShot> {
         if input.counter_reading.is_some_and(|reading| reading < 1) {
@@ -471,7 +471,8 @@ impl ShotService {
         // next frame follows the range and a frame inside it is taken.
         let after_ranges = existing
             .iter()
-            .filter_map(|s| frame_range(&s.frame_number))
+            .filter_map(|s| frame_span(&s.frame_number))
+            .filter(|(first, last)| first != last)
             .map(|(_, last)| last + 1)
             .max();
         let suggested = Self::suggest_next_frame(db, roll.id).await?;
@@ -489,23 +490,18 @@ impl ShotService {
                 "Frame {frame} is already logged on this roll. Nothing was logged."
             )));
         }
-        if let Ok(number) = frame.parse::<i64>()
-            && let Some(entry) = existing.iter().find(|s| {
-                frame_range(&s.frame_number)
-                    .is_some_and(|(first, last)| (first..=last).contains(&number))
-            })
-        {
+        if let Some(entry) = overlapping_entry(&existing, &frame, None) {
             return Err(DomainError::Validation(format!(
                 "Frame {frame} is covered by the entry {} on this roll. Nothing was logged.",
                 entry.frame_number.trim()
             )));
         }
 
-        let all_integers = existing
+        let all_numbered = existing
             .iter()
-            .all(|s| s.frame_number.trim().parse::<i64>().is_ok());
+            .all(|s| frame_span(&s.frame_number).is_some());
         if input.counter_reading.is_some()
-            && all_integers
+            && all_numbered
             && frame != expected
             && !input.confirm_gap
         {
@@ -623,6 +619,15 @@ impl ShotService {
                 wanted.trim()
             )));
         }
+        if let Some(wanted) = &new_frame
+            && let Some(entry) = overlapping_entry(&shots, wanted, Some(target.id))
+        {
+            return Err(DomainError::Validation(format!(
+                "Frame {} is covered by the entry {} on this roll.",
+                wanted.trim(),
+                entry.frame_number.trim()
+            )));
+        }
 
         Self::check_named_lens(db, &roll, correction.lens_id).await?;
         // A correction names one lens, and writing it replaces every link.
@@ -685,13 +690,34 @@ impl ShotService {
     }
 }
 
-/// The first and last frame of a label that names a range, such as `21-24`.
-/// Any other label, a single frame included, is `None`.
-fn frame_range(label: &str) -> Option<(i64, i64)> {
-    let (first, last) = label.trim().split_once('-')?;
+/// The first and last frame a label covers: a frame number covers itself, and
+/// a range such as `21-24` covers each frame in it. Any other label is `None`.
+fn frame_span(label: &str) -> Option<(i64, i64)> {
+    let label = label.trim();
+    if let Ok(frame) = label.parse::<i64>() {
+        return Some((frame, frame));
+    }
+    let (first, last) = label.split_once('-')?;
     let first = first.trim().parse::<i64>().ok()?;
     let last = last.trim().parse::<i64>().ok()?;
     (first <= last).then_some((first, last))
+}
+
+/// The entry among `shots`, other than the shot `except`, whose frames overlap
+/// those of `frame`. Two entries for the same single frame are not reported
+/// here; [`same_frame`] finds those.
+fn overlapping_entry<'a>(
+    shots: &'a [shot::Model],
+    frame: &str,
+    except: Option<i32>,
+) -> Option<&'a shot::Model> {
+    let (first, last) = frame_span(frame)?;
+    shots.iter().find(|s| {
+        Some(s.id) != except
+            && !same_frame(&s.frame_number, frame)
+            && frame_span(&s.frame_number)
+                .is_some_and(|(other_first, other_last)| first <= other_last && other_first <= last)
+    })
 }
 
 /// Whether two frame numbers name the same frame. Integers compare as

@@ -343,7 +343,7 @@ async fn search_catalog(db: &DatabaseConnection, query: &str) -> DomainResult<Va
         .into_iter()
         .map(|s| {
             hit(
-                film_stock_label_of(&s.brand, &s.name, &s.format),
+                film_stock_label_of(&s.brand, &s.name, &s.format, s.iso),
                 s.match_field,
                 s.match_snippet,
             )
