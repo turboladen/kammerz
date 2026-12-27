@@ -92,10 +92,12 @@ or sets a cookie.
 - `record_scan` and `record_post_processing` require an explicit `event`, `started` or `completed`.
 - Frame numbers compare as integers when both are integers, so `05` and `5` are the same frame.
 - A negatives pickup date on a record marked as not collecting negatives is refused.
-- A name matches by label token. The label is split on characters that are not letters or digits,
-  and each word of the query must equal one of those tokens or be a prefix of one, so `35mm` does
-  not match `Nikkor 135mm` and `horn` does not match `Thornton Photo`. A label equal to the query
-  wins outright, and exactly one match is required.
+- A name matches by label token. The label is split on characters that are not letters or digits
+  (a decimal number such as `2.8` is one token), and each word of the query must equal one of those
+  tokens or be a prefix of one, so `35mm` does not match `Nikkor 135mm` and `horn` does not match
+  `Thornton Photo`. A word ending in a digit never matches a longer number: `50` matches `50mm` but
+  not `500mm`, and `f/2` does not match `f/2.8`. A label equal to the query wins outright, and
+  exactly one match is required.
 - A phone app is a non-goal, because it would need a public HTTPS endpoint.
 - The tools that check and then write rely on schema uniqueness for the races that would create a
   row (a roll's frame number, one lab record per roll, the roll label) and on the catalog having a

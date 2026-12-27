@@ -22,10 +22,12 @@ const KNOWN_CAP: usize = 20;
 
 /// Finds the one candidate `query` names. Matching ignores case. A label equal to
 /// the query wins outright; otherwise every whitespace-separated word of the
-/// query must match the label by token: the label is split on characters that
-/// are not letters or digits, and a word matches when it equals one of those
-/// tokens or is a prefix of one. A word that itself contains punctuation (`2.8`)
-/// matches a run of consecutive label tokens (`f/2.8`).
+/// query must match the label by token. A token is a run of letters and digits,
+/// and a decimal number (`2.8`) is one token. A word matches when it equals a
+/// label token or is a prefix of one, except that a word ending in a digit never
+/// matches a longer number: `50` matches `50mm` but not `500mm`, and `2` does
+/// not match `2.8`. A word holding other punctuation (`f/2.8`) matches a run of
+/// consecutive label tokens.
 ///
 /// # Errors
 ///
@@ -76,23 +78,56 @@ pub(crate) fn pick<'a, T>(
     }
 }
 
-/// The runs of letters and digits in `text`.
+/// The runs of letters and digits in `text`. A `.` between two digits stays
+/// inside its run, so a decimal number is one token.
 fn tokens(text: &str) -> Vec<&str> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|t| !t.is_empty())
-        .collect()
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let digit_at = |i: usize| chars.get(i).is_some_and(|(_, c)| c.is_ascii_digit());
+    let mut found = Vec::new();
+    let mut start = None;
+    for (i, &(at, c)) in chars.iter().enumerate() {
+        let decimal_point = c == '.' && i > 0 && digit_at(i - 1) && digit_at(i + 1);
+        if c.is_alphanumeric() || decimal_point {
+            start.get_or_insert(at);
+        } else if let Some(from) = start.take() {
+            found.push(&text[from..at]);
+        }
+    }
+    if let Some(from) = start {
+        found.push(&text[from..]);
+    }
+    found
 }
 
 /// Whether `word` (already split into tokens) lines up with a run of
-/// consecutive `label` tokens: every token but the last equal, the last a prefix.
+/// consecutive `label` tokens: every token but the last equal, the last a prefix
+/// that [`extends_cleanly`].
 fn word_matches(word: &[&str], label: &[&str]) -> bool {
     let Some((last, head)) = word.split_last() else {
         return false;
     };
     label.windows(word.len()).any(|run| {
         let (run_last, run_head) = run.split_last().expect("windows are non-empty");
-        run_head == head && run_last.starts_with(last)
+        run_head == head
+            && run_last
+                .strip_prefix(last)
+                .is_some_and(|rest| extends_cleanly(last, rest))
     })
+}
+
+/// Whether a label token may continue with `rest` after the query token
+/// `prefix`. A prefix ending in a digit names a whole number, so it refuses a
+/// continuation that makes the number longer: more digits, or a decimal part.
+fn extends_cleanly(prefix: &str, rest: &str) -> bool {
+    if !prefix.ends_with(|c: char| c.is_ascii_digit()) {
+        return true;
+    }
+    let mut next = rest.chars();
+    match (next.next(), next.next()) {
+        (Some(c), _) if c.is_ascii_digit() => false,
+        (Some('.'), Some(c)) if c.is_ascii_digit() => false,
+        _ => true,
+    }
 }
 
 /// Every candidate's label, comma-separated and capped at [`KNOWN_CAP`].
@@ -328,11 +363,39 @@ mod tests {
     }
 
     #[test]
-    fn pick_slashed_word_matches_by_prefix_of_the_last_token() {
-        let c = named(&["Nikkor 50mm f/1.8", "Nikkor 85mm f/2.8"]);
-        assert_eq!(*pick("lens", "f/2", &c).unwrap(), 1);
-        let both = named(&["Nikkor 50mm f/2", "Nikkor 85mm f/2.8"]);
-        assert!(pick("lens", "f/2", &both).is_err());
+    fn pick_slashed_word_matches_the_exact_aperture() {
+        let c = named(&["Nikkor 50mm f/2", "Nikkor 85mm f/2.8"]);
+        assert_eq!(*pick("lens", "f/2", &c).unwrap(), 0);
+        assert_eq!(*pick("lens", "f/2.8", &c).unwrap(), 1);
+    }
+
+    #[test]
+    fn pick_refuses_a_whole_aperture_for_a_decimal_one() {
+        let c = named(&["Nikkor 85mm f/2.8"]);
+        assert!(pick("lens", "f/2", &c).is_err());
+        assert!(pick("lens", "2", &c).is_err());
+    }
+
+    #[test]
+    fn pick_refuses_a_number_that_only_starts_a_longer_number() {
+        let c = named(&["Nikkor 500mm f/8", "Nikkor 28mm f/3.5"]);
+        assert!(pick("lens", "50", &c).is_err());
+        assert!(pick("lens", "50mm", &c).is_err());
+        assert!(pick("lens", "2", &c).is_err());
+    }
+
+    #[test]
+    fn pick_bare_number_matches_the_number_with_its_unit() {
+        let c = named(&["Nikkor 50mm f/1.8", "Nikkor 500mm f/8"]);
+        assert_eq!(*pick("lens", "50", &c).unwrap(), 0);
+        assert_eq!(*pick("lens", "500", &c).unwrap(), 1);
+        assert_eq!(*pick("lens", "8", &c).unwrap(), 1);
+    }
+
+    #[test]
+    fn pick_letters_after_a_digit_still_extend_by_prefix() {
+        let c = named(&["Nikon F3HP", "Canon AE-1"]);
+        assert_eq!(*pick("camera", "f3", &c).unwrap(), 0);
     }
 
     #[test]
