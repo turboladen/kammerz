@@ -473,7 +473,7 @@ impl ShotService {
             .iter()
             .filter_map(|s| frame_span(&s.frame_number))
             .filter(|(first, last)| first != last)
-            .map(|(_, last)| last + 1)
+            .map(|(_, last)| last.saturating_add(1))
             .max();
         let suggested = Self::suggest_next_frame(db, roll.id).await?;
         let expected = match (after_ranges, suggested.parse::<i64>()) {
@@ -608,6 +608,14 @@ impl ShotService {
                 )));
             }
         };
+        if let Some(other) = overlapping_entry(&shots, &target.frame_number, Some(target.id)) {
+            return Err(DomainError::Validation(format!(
+                "Roll {} has two entries that cover frame {frame}: {} and {}. Correct it in the app.",
+                roll.roll_id,
+                target.frame_number.trim(),
+                other.frame_number.trim()
+            )));
+        }
 
         if let Some(wanted) = &new_frame
             && shots
@@ -679,7 +687,7 @@ impl ShotService {
         .await?;
 
         let max_num = row.and_then(|r| r.max_frame).unwrap_or(0);
-        Ok((max_num + 1).to_string())
+        Ok(max_num.saturating_add(1).to_string())
     }
 
     pub async fn count_for_roll(db: &DatabaseConnection, roll_id: i32) -> Result<u64, DbErr> {

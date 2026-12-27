@@ -101,8 +101,8 @@ or sets a cookie.
 - A film stock's label is the one the app's roll form shows, `Kodak Portra 400 (135, ISO 400)`.
   The catalog holds the same stock in several formats, and the format is the only thing that tells
   them apart.
-- The number in a `(Copy N)` or `(S/N x)` suffix matches only a name that says `copy`, `s/n`, `sn`,
-  `serial` or `sold`, so `Nikon F 3` never selects `Nikon F (Copy 3)`.
+- A name's words match the name alone. `copy 2`, `s/n 1234` and `sold` in a query must equal the
+  label's `(Copy N)`, `(S/N x)` or `(sold)` suffix, so `Nikon F 3` never selects `Nikon F (Copy 3)`.
 - An owned lens has the label the app's lens dropdowns give it. A sold lens is labeled `(sold)` and
   numbered apart, so it never takes a copy number from an owned lens.
 - `load_roll` refuses a label that an existing roll has when case and surrounding whitespace are

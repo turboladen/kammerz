@@ -56,6 +56,16 @@ impl Labels {
         })
     }
 
+    /// Loads the labels of every camera and lens, without the last frames.
+    /// A write tool's reply names records and shows no last frame.
+    pub async fn names(db: &DatabaseConnection) -> DomainResult<Labels> {
+        Ok(Labels {
+            cameras: camera_labels(&CameraService::list_all(db).await?),
+            lenses: lens_labels(&LensService::list_all(db).await?),
+            last_frames: HashMap::new(),
+        })
+    }
+
     pub fn camera(&self, id: i32) -> Option<String> {
         self.cameras.get(&id).cloned()
     }

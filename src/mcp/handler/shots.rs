@@ -84,7 +84,7 @@ async fn log_shot(db: &DatabaseConnection, args: LogShotArgs) -> DomainResult<Va
     // The labels are read before the write, and a failed badge read after it is
     // tolerated, so that a saved shot is never reported as an error. A caller
     // that retried would log the same exposure again as the next frame.
-    let labels = Labels::load(db).await?;
+    let labels = Labels::names(db).await?;
     let logged = ShotService::log_shot(
         db,
         LogShot {
@@ -125,7 +125,7 @@ async fn shooting_roll_in_camera(
     name: &str,
 ) -> DomainResult<RollWithDetails> {
     let camera = resolve::camera(db, name).await?;
-    let labels = Labels::load(db).await?;
+    let labels = Labels::names(db).await?;
     let camera_label = labels
         .camera(camera.id)
         .unwrap_or_else(|| format!("{} {}", camera.brand, camera.model));
@@ -184,7 +184,7 @@ async fn update_shot(db: &DatabaseConnection, args: UpdateShotArgs) -> DomainRes
         let shot = ShotService::get_by_id(db, shot_id)
             .await?
             .ok_or_else(|| DomainError::NotFound(format!("Shot {shot_id} not found")))?;
-        let labels = Labels::load(db).await?;
+        let labels = Labels::names(db).await?;
         let lens = ShotService::get_lenses_for_shot(db, shot_id)
             .await?
             .first()

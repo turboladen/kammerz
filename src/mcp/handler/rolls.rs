@@ -129,7 +129,7 @@ async fn load_roll(db: &DatabaseConnection, args: LoadRollArgs) -> DomainResult<
     // The labels are read before the write, and a failed badge read after it is
     // tolerated, so that a stored roll is never reported as an error. A caller
     // that retried would load a second roll.
-    let labels = Labels::load(db).await?;
+    let labels = Labels::names(db).await?;
     let loaded = RollService::load_roll(
         db,
         LoadRoll {

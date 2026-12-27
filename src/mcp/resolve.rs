@@ -27,8 +27,9 @@ const KNOWN_CAP: usize = 20;
 /// label token or is a prefix of one, except that a word ending in a digit never
 /// matches a longer number: `50` matches `50mm` but not `500mm`, and `2` does
 /// not match `2.8`. A word holding other punctuation (`f/2.8`) matches a run of
-/// consecutive label tokens. The `(Copy N)`, `(S/N x)` and `(sold)` suffixes
-/// take part only when the query says `copy`, `s/n`, `sn`, `serial` or `sold`.
+/// consecutive label tokens. Words match the name alone. `copy 2`, `s/n 1234`
+/// (also `sn` or `serial`) and `sold` in the query must equal the label's
+/// `(Copy N)`, `(S/N x)` or `(sold)` suffix.
 ///
 /// # Errors
 ///
@@ -40,47 +41,41 @@ pub(crate) fn pick<'a, T>(
     candidates: &'a [(T, String)],
 ) -> DomainResult<&'a T> {
     let wanted = query.trim().to_lowercase();
-    let spelled = with_leading_zeros(&wanted);
+    let (plain, asked) = split_qualifiers(&wanted);
+    let spelled = with_leading_zeros(&plain);
     let words: Vec<Vec<&str>> = spelled
         .split_whitespace()
         .map(tokens)
         .filter(|word| !word.is_empty())
         .collect();
 
-    // The number in `(Copy 2)` or `(S/N 1234)` is not part of the name, so it
-    // counts only for a query that asks for a copy, a serial or a sold item.
-    let names_a_suffix = wanted.contains("s/n")
-        || words
-            .iter()
-            .flatten()
-            .any(|token| matches!(*token, "copy" | "serial" | "sn" | "sold"));
-
-    // `serial` and `sn` only announce the serial number that follows; the
-    // label spells it `S/N`, so they have nothing of their own to match.
-    let words: Vec<Vec<&str>> = words
-        .into_iter()
-        .filter(|word| !matches!(word.as_slice(), ["serial"] | ["sn"]))
-        .collect();
-
     let exact: Vec<&(T, String)> = candidates
         .iter()
         .filter(|(_, label)| label.to_lowercase() == wanted)
         .collect();
-    let matches = if exact.len() == 1 || words.is_empty() {
+    let matches = if exact.len() == 1 || (words.is_empty() && asked == Qualifiers::default()) {
         exact
     } else {
         candidates
             .iter()
             .filter(|(_, label)| {
+                // The words are matched against the name alone, and a copy
+                // number or serial against the suffix that carries it, so a
+                // number in the name never stands in for a copy number.
                 let label = label.to_lowercase();
-                let label = if names_a_suffix {
-                    label.as_str()
-                } else {
-                    without_generated_suffix(&label)
-                };
-                let label = with_leading_zeros(label);
-                let label_tokens = tokens(&label);
-                words.iter().all(|word| word_matches(word, &label_tokens))
+                let (name, has) = split_suffixes(&label);
+                let name = with_leading_zeros(name);
+                let name_tokens = tokens(&name);
+                asked
+                    .copy
+                    .as_ref()
+                    .is_none_or(|copy| has.copy.as_ref() == Some(copy))
+                    && asked
+                        .serial
+                        .as_ref()
+                        .is_none_or(|serial| has.serial.as_ref() == Some(serial))
+                    && (!asked.sold || has.sold)
+                    && words.iter().all(|word| word_matches(word, &name_tokens))
             })
             .collect()
     };
@@ -101,19 +96,60 @@ pub(crate) fn pick<'a, T>(
     }
 }
 
-/// `label` (in lower case) without the `(copy n)`, `(s/n x)` and `(sold)`
-/// suffixes that tell items with the same name apart.
-fn without_generated_suffix(label: &str) -> &str {
-    let mut base = label.trim_end();
-    while base.ends_with(')')
-        && let Some(open) = base.rfind(" (")
-        && ["(copy ", "(s/n ", "(sold)"]
-            .iter()
-            .any(|suffix| base[open + 1..].starts_with(suffix))
-    {
-        base = base[..open].trim_end();
+/// What tells apart items that share a name: a copy number, a serial number,
+/// or having been sold.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Qualifiers {
+    copy: Option<String>,
+    serial: Option<String>,
+    sold: bool,
+}
+
+/// Splits a query (in lower case) into its ordinary words and the qualifiers
+/// it asks for: `copy 2`, `s/n 1234` (also `sn` or `serial`), and `sold`.
+fn split_qualifiers(query: &str) -> (String, Qualifiers) {
+    let bare = |word: &str| word.trim_matches(['(', ')']).to_string();
+    let mut asked = Qualifiers::default();
+    let mut plain: Vec<&str> = Vec::new();
+    let mut words = query.split_whitespace().peekable();
+    while let Some(word) = words.next() {
+        match (bare(word).as_str(), words.peek()) {
+            ("copy", Some(number)) => {
+                asked.copy = Some(bare(number));
+                words.next();
+            }
+            ("s/n" | "sn" | "serial", Some(serial)) => {
+                asked.serial = Some(bare(serial));
+                words.next();
+            }
+            ("sold", _) => asked.sold = true,
+            _ => plain.push(word),
+        }
     }
-    base
+    (plain.join(" "), asked)
+}
+
+/// Splits a label (in lower case) into its name and the `(copy n)`, `(s/n x)`
+/// and `(sold)` suffixes that follow it.
+fn split_suffixes(label: &str) -> (&str, Qualifiers) {
+    let mut has = Qualifiers::default();
+    let mut name = label.trim_end();
+    while name.ends_with(')')
+        && let Some(open) = name.rfind(" (")
+    {
+        let inside = &name[open + 2..name.len() - 1];
+        if let Some(number) = inside.strip_prefix("copy ") {
+            has.copy = Some(number.to_string());
+        } else if let Some(serial) = inside.strip_prefix("s/n ") {
+            has.serial = Some(serial.to_string());
+        } else if inside == "sold" {
+            has.sold = true;
+        } else {
+            break;
+        }
+        name = name[..open].trim_end();
+    }
+    (name, has)
 }
 
 /// `text` with a `0` put before every decimal that starts with its point, so
@@ -481,6 +517,12 @@ mod tests {
             "Nikon F (Copy 3)",
         ]);
         assert!(pick("camera", "Nikon F 3", &cameras).is_err());
+
+        // A number in the name does not stand in for the copy number.
+        let eos = named(&["Canon EOS 3 (Copy 1)", "Canon EOS 3 (S/N ABC)"]);
+        assert!(pick("camera", "Canon EOS 3 copy 3", &eos).is_err());
+        assert_eq!(*pick("camera", "canon eos 3 copy 1", &eos).unwrap(), 0);
+        assert_eq!(*pick("camera", "eos 3 (s/n abc)", &eos).unwrap(), 1);
     }
 
     #[test]

@@ -1077,7 +1077,16 @@ async fn list_cameras_shows_a_fixed_lens_only_on_a_fixed_lens_camera() {
     .insert(&db)
     .await
     .unwrap();
-    new_camera(&db, "Nikon", "F3", None, "2026-01-02").await;
+    // An interchangeable-lens camera with a default lens has no fixed lens.
+    let nikon = new_camera(&db, "Nikon", "F3", None, "2026-01-02").await;
+    let mut with_default: entity::camera::ActiveModel = entity::camera::Entity::find_by_id(nikon)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    with_default.default_lens_id = Set(Some(built_in));
+    with_default.update(&db).await.unwrap();
 
     let cameras = mcp_call(&app, TEST_MCP_TOKEN, "list_cameras", json!({})).await;
     let by_label = |label: &str| {

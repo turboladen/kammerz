@@ -30,7 +30,8 @@ impl KammerzMcp {
         name = "get_overview",
         description = "Show today's date and every roll that is not done yet, with its camera, \
                        film, phase (badge), shot count and last frame. Rolls come phase by phase, \
-                       most recently updated first.",
+                       and within a phase the roll whose own details were edited last comes \
+                       first.",
         annotations(read_only_hint = true)
     )]
     async fn get_overview(&self, params: Parameters<NoInput>) -> Result<CallToolResult, McpError> {

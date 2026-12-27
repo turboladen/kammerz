@@ -427,3 +427,31 @@ async fn renumbering_onto_a_frame_inside_a_range_is_refused() {
     let shot = ShotService::get_by_id(&db, id).await.unwrap().unwrap();
     assert_eq!(shot.frame_number, "20");
 }
+
+#[tokio::test]
+async fn a_frame_covered_by_two_entries_is_refused() {
+    let db = common::test_db().await;
+    let roll = new_roll(&db, None).await;
+    add_shot(&db, roll, "21-24", None).await;
+    let id = add_shot(&db, roll, "22", None).await;
+
+    let message = refusal(
+        ShotService::correct_shot(
+            &db,
+            roll,
+            "22",
+            ShotCorrection {
+                aperture: Some("8".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err(),
+    );
+    assert!(
+        message.contains("two entries that cover frame 22: 22 and 21-24"),
+        "{message}"
+    );
+    let shot = ShotService::get_by_id(&db, id).await.unwrap().unwrap();
+    assert_eq!(shot.aperture.as_deref(), Some("2.8"));
+}

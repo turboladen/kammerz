@@ -39,7 +39,7 @@ impl KammerzMcp {
         description = "Record that the lab returned a roll, with the cost and the date the \
                        negatives were picked up if known. Leave the date out to keep the \
                        recorded return date, or to record today when none is recorded yet. The \
-                       roll must already have been dropped off. A date, cost or pickup date \
+                       roll must already have a lab development record. A date, cost or pickup date \
                        that differs from one already recorded is refused and nothing changes; \
                        the same values again are reported as already set.",
         annotations(read_only_hint = false, destructive_hint = false)
