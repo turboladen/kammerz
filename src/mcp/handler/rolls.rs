@@ -103,11 +103,10 @@ impl KammerzMcp {
     #[tool(
         name = "archive_roll",
         description = "Record that a roll is archived, with where it is stored. Without a date it \
-                       uses today. The location is recorded only when the roll has none. A roll \
+                       uses today. The location is recorded when the roll has none. A roll \
                        marked as not being archived, or one that already has a different archive \
-                       date, is refused and nothing changes. The reply returns the location \
-                       stored on the roll, and a location already on the roll is never \
-                       replaced.",
+                       date or a different location, is refused and nothing changes. The reply \
+                       returns the location stored on the roll.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn archive_roll(
@@ -127,7 +126,11 @@ async fn load_roll(db: &DatabaseConnection, args: LoadRollArgs) -> DomainResult<
         None => None,
     };
 
-    let id = RollService::load_roll(
+    // The labels are read before the write, and a failed badge read after it is
+    // tolerated, so that a stored roll is never reported as an error. A caller
+    // that retried would load a second roll.
+    let labels = Labels::load(db).await?;
+    let loaded = RollService::load_roll(
         db,
         LoadRoll {
             camera_id: camera.id,
@@ -141,16 +144,18 @@ async fn load_roll(db: &DatabaseConnection, args: LoadRollArgs) -> DomainResult<
     )
     .await?;
 
-    let roll = reload(db, id).await?;
-    let labels = Labels::load(db).await?;
+    let badge = reload(db, loaded.id)
+        .await
+        .ok()
+        .map(|roll| roll.activity().badge);
     Ok(json!({
-        "roll": roll.roll_id,
-        "date": Day::parse(roll.date_loaded.as_deref().unwrap_or_default()),
+        "roll": loaded.label,
+        "date": Day::parse(&loaded.date),
         "camera": labels.camera(camera.id),
         "film_stock": film_stock_label(&stock),
-        "lens": roll.lens_id.and_then(|lens| labels.lens(lens)),
-        "frame_count": roll.frame_count,
-        "badge": roll.activity().badge,
+        "lens": loaded.lens_id.and_then(|lens| labels.lens(lens)),
+        "frame_count": loaded.frame_count,
+        "badge": badge,
     }))
 }
 

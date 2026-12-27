@@ -246,19 +246,12 @@ async fn archived_writes_the_location_only_when_none_is_set() {
     let mut input = new_roll("R2");
     input.archive_location = Some("Shelf A".to_string());
     let second = RollService::create_roll(&db, input).await.unwrap();
-    RollService::set_lifecycle_date(
-        &db,
-        second,
-        LifecycleDate::Archived,
-        "2026-12-01",
-        Some("Binder 3".to_string()),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        roll_row(&db, second).await.archive_location.as_deref(),
-        Some("Shelf A")
-    );
+    RollService::set_lifecycle_date(&db, second, LifecycleDate::Archived, "2026-12-01", None)
+        .await
+        .unwrap();
+    let row = roll_row(&db, second).await;
+    assert_eq!(row.archive_location.as_deref(), Some("Shelf A"));
+    assert_eq!(row.date_archived.as_deref(), Some("2026-12-01"));
 }
 
 #[tokio::test]
@@ -386,7 +379,8 @@ async fn load_roll_suggests_a_label_and_defaults_the_date_and_frame_count() {
 
     let id = RollService::load_roll(&db, load(camera, stock))
         .await
-        .unwrap();
+        .unwrap()
+        .id;
 
     let row = roll_row(&db, id).await;
     assert_eq!(row.roll_id, suggested);
@@ -416,7 +410,8 @@ async fn load_roll_keeps_what_the_caller_gave() {
         },
     )
     .await
-    .unwrap();
+    .unwrap()
+    .id;
 
     let row = roll_row(&db, id).await;
     assert_eq!(row.roll_id, "MY-1");
@@ -433,7 +428,8 @@ async fn load_roll_leaves_frame_count_empty_when_the_stock_has_no_usable_count()
         let stock = new_stock(&db, exposures).await;
         let id = RollService::load_roll(&db, load(camera, stock))
             .await
-            .unwrap();
+            .unwrap()
+            .id;
         assert_eq!(roll_row(&db, id).await.frame_count, None, "{exposures:?}");
     }
 }
@@ -448,7 +444,8 @@ async fn load_roll_takes_the_cameras_default_lens_when_none_is_named() {
 
     let id = RollService::load_roll(&db, load(camera, stock))
         .await
-        .unwrap();
+        .unwrap()
+        .id;
     assert_eq!(roll_row(&db, id).await.lens_id, Some(default_lens));
 
     let named = new_lens(&db, mount_id).await;
@@ -460,7 +457,8 @@ async fn load_roll_takes_the_cameras_default_lens_when_none_is_named() {
         },
     )
     .await
-    .unwrap();
+    .unwrap()
+    .id;
     assert_eq!(roll_row(&db, id).await.lens_id, Some(named));
 }
 
@@ -474,7 +472,8 @@ async fn load_roll_on_a_fixed_lens_camera_stores_the_fixed_lens() {
 
     let id = RollService::load_roll(&db, load(camera, stock))
         .await
-        .unwrap();
+        .unwrap()
+        .id;
     assert_eq!(roll_row(&db, id).await.lens_id, Some(built_in));
 
     let id = RollService::load_roll(
@@ -485,7 +484,8 @@ async fn load_roll_on_a_fixed_lens_camera_stores_the_fixed_lens() {
         },
     )
     .await
-    .unwrap();
+    .unwrap()
+    .id;
     assert_eq!(roll_row(&db, id).await.lens_id, Some(built_in));
 }
 
@@ -564,7 +564,8 @@ async fn load_roll_refuses_a_named_lens_when_the_fixed_lens_is_not_recorded() {
 
     let id = RollService::load_roll(&db, load(camera, stock))
         .await
-        .unwrap();
+        .unwrap()
+        .id;
     assert_eq!(roll_row(&db, id).await.lens_id, None);
 }
 
@@ -591,11 +592,12 @@ async fn archived_again_with_the_same_date_records_a_first_location() {
     assert_eq!(row.archive_location.as_deref(), Some("Binder 3"));
     assert_eq!(row.date_archived.as_deref(), Some("2026-12-07"));
 
-    // A second location is not a first fact, so nothing is written.
+    // The same location again has nothing left to record, and another is refused.
     assert_eq!(
-        archive(Some("Shelf A")).await.unwrap(),
+        archive(Some("Binder 3")).await.unwrap(),
         SetOutcome::AlreadySet
     );
+    assert!(archive(Some("Shelf A")).await.is_err());
     assert_eq!(
         roll_row(&db, roll).await.archive_location.as_deref(),
         Some("Binder 3")
@@ -620,4 +622,58 @@ async fn load_roll_refuses_a_blank_date() {
 
     assert_eq!(validation_message(err), "date: use YYYY-MM-DD");
     assert_eq!(roll::Entity::find().count(&db).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn archiving_with_a_location_that_differs_from_the_stored_one_is_refused() {
+    let db = common::test_db().await;
+    let mut input = new_roll("R1");
+    input.archive_location = Some("Binder A".to_string());
+    let roll = RollService::create_roll(&db, input).await.unwrap();
+    let archive = |location: &str| {
+        RollService::set_lifecycle_date(
+            &db,
+            roll,
+            LifecycleDate::Archived,
+            "2026-12-07",
+            Some(location.to_string()),
+        )
+    };
+
+    let err = archive("Binder B").await.unwrap_err();
+    assert_eq!(
+        validation_message(err),
+        "Roll R1 already has archive location Binder A. Change it in the app."
+    );
+    assert_eq!(roll_row(&db, roll).await.date_archived, None);
+
+    assert_eq!(archive(" Binder A ").await.unwrap(), SetOutcome::Written);
+    let row = roll_row(&db, roll).await;
+    assert_eq!(row.date_archived.as_deref(), Some("2026-12-07"));
+    assert_eq!(row.archive_location.as_deref(), Some("Binder A"));
+}
+
+#[tokio::test]
+async fn load_roll_returns_what_it_stored() {
+    let db = common::test_db().await;
+    let camera = new_camera(&db, mount(&db, false).await, None).await;
+    let stock = new_stock(&db, Some(36)).await;
+
+    let loaded = RollService::load_roll(
+        &db,
+        LoadRoll {
+            label: Some(" MY-1 ".to_string()),
+            date: Some("2026-12-01".to_string()),
+            ..load(camera, stock)
+        },
+    )
+    .await
+    .unwrap();
+
+    let row = roll_row(&db, loaded.id).await;
+    assert_eq!(loaded.label, "MY-1");
+    assert_eq!(row.roll_id, loaded.label);
+    assert_eq!(row.date_loaded.as_deref(), Some(loaded.date.as_str()));
+    assert_eq!(row.lens_id, loaded.lens_id);
+    assert_eq!(row.frame_count, loaded.frame_count);
 }

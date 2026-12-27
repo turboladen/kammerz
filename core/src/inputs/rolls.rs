@@ -83,3 +83,15 @@ pub struct LoadRoll {
     pub frame_count: Option<i32>,
     pub notes: Option<String>,
 }
+
+/// A roll as [`RollService::load_roll`](crate::services::roll_service::RollService::load_roll)
+/// stored it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedRoll {
+    pub id: i32,
+    pub label: String,
+    /// The date loaded, `YYYY-MM-DD`.
+    pub date: String,
+    pub lens_id: Option<i32>,
+    pub frame_count: Option<i32>,
+}

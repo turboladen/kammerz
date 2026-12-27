@@ -1374,7 +1374,7 @@ async fn archive_roll_reports_done_in_the_badge_fields() {
 }
 
 #[tokio::test]
-async fn archive_roll_keeps_the_stored_location_and_reports_it() {
+async fn archive_roll_refuses_a_location_that_differs_from_the_stored_one() {
     let (app, db) = mcp_app(TEST_MCP_TOKEN).await;
     let camera = new_camera(&db, "Nikon", "F3", None, "2026-01-01").await;
     let roll = new_roll_on(&db, "A-1", camera, "2026-11-01", Some("2026-12-01")).await;
@@ -1386,20 +1386,31 @@ async fn archive_roll_keeps_the_stored_location_and_reports_it() {
     )
     .await;
 
-    let reply = mcp_call(
+    let refusal = common::mcp_call_err(
         &app,
         TEST_MCP_TOKEN,
         "archive_roll",
         json!({ "roll": "A-1", "date": "2026-12-07", "location": "Binder B" }),
     )
     .await;
-
-    assert_eq!(reply["already_set"], true);
-    assert_eq!(reply["archive_location"], "Binder A");
+    assert!(
+        refusal.contains("already has archive location Binder A"),
+        "{refusal}"
+    );
     assert_eq!(
         roll_columns(&db, roll).await.archive_location.as_deref(),
         Some("Binder A")
     );
+
+    let reply = mcp_call(
+        &app,
+        TEST_MCP_TOKEN,
+        "archive_roll",
+        json!({ "roll": "A-1", "date": "2026-12-07", "location": "Binder A" }),
+    )
+    .await;
+    assert_eq!(reply["already_set"], true);
+    assert_eq!(reply["archive_location"], "Binder A");
 }
 
 async fn new_lab(db: &DatabaseConnection, name: &str) -> i32 {

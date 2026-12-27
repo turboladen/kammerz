@@ -4,7 +4,7 @@ use serde::Serialize;
 use crate::activity::{ActivitySignals, RollActivity, SHOOTING_GROUP_KEY, derive};
 use crate::error::{DomainError, DomainResult, OptionExt};
 use crate::friendly::{Op, friendly_txn_err};
-use crate::inputs::{CreateRoll, LoadRoll, UpdateRoll};
+use crate::inputs::{CreateRoll, LoadRoll, LoadedRoll, UpdateRoll};
 use crate::patch::{now_string, today_string, trim_opt};
 use crate::services::camera_service::CameraService;
 use crate::services::film_stock_service::FilmStockService;
@@ -644,15 +644,16 @@ impl RollService {
     /// Records one lifecycle date on a roll.
     ///
     /// The same date again is [`SetOutcome::AlreadySet`] and writes nothing.
-    /// `archive_location` is stored only with [`LifecycleDate::Archived`], and
-    /// only when the roll has no location yet; with the same date again it is
-    /// the one thing written. The order of the lifecycle is not enforced.
+    /// `archive_location` is used only with [`LifecycleDate::Archived`]. It is
+    /// stored when the roll has no location yet, and with the same date again
+    /// it is the one thing written. The order of the lifecycle is not enforced.
     ///
     /// # Errors
     ///
     /// `DomainError::Validation` for a date that is not `YYYY-MM-DD`, for a
     /// roll marked as not being archived, and for a roll that already has a
-    /// different date for this event (the message names it).
+    /// different date for this event or a different archive location (the
+    /// message names the stored value).
     /// `DomainError::NotFound` when no roll has `roll_id`.
     pub async fn set_lifecycle_date(
         db: &DatabaseConnection,
@@ -683,9 +684,20 @@ impl RollService {
             .archive_location
             .as_deref()
             .is_some_and(|l| !l.trim().is_empty());
-        let new_location = archive_location
-            .filter(|l| !l.trim().is_empty())
-            .filter(|_| which == LifecycleDate::Archived && !has_location);
+        let given_location = archive_location
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty() && which == LifecycleDate::Archived);
+        if let (Some(given), Some(stored)) = (&given_location, &row.archive_location)
+            && has_location
+            && stored.trim() != given
+        {
+            return Err(DomainError::Validation(format!(
+                "Roll {} already has archive location {}. Change it in the app.",
+                row.roll_id,
+                stored.trim()
+            )));
+        }
+        let new_location = given_location.filter(|_| !has_location);
 
         let mut update = match which.existing(&row).filter(|v| !v.trim().is_empty()) {
             None => which.into_update(date.to_string()),
@@ -704,7 +716,7 @@ impl RollService {
         Ok(SetOutcome::Written)
     }
 
-    /// Loads a roll into a camera and returns the new roll's id.
+    /// Loads a roll into a camera and returns what was stored.
     ///
     /// Omitted fields take the defaults described on [`LoadRoll`]. The roll's
     /// lens is the one named, which on a fixed-lens camera must be its own
@@ -718,7 +730,7 @@ impl RollService {
     /// [`CameraService::check_named_lens`], when a roll already has the label
     /// (ignoring case and surrounding whitespace), and for the errors of
     /// [`RollService::create_roll`].
-    pub async fn load_roll(db: &DatabaseConnection, input: LoadRoll) -> DomainResult<i32> {
+    pub async fn load_roll(db: &DatabaseConnection, input: LoadRoll) -> DomainResult<LoadedRoll> {
         let camera = CameraService::get_by_id(db, input.camera_id)
             .await?
             .or_not_found("Camera", input.camera_id)?;
@@ -740,25 +752,33 @@ impl RollService {
         };
         let label = match input.label {
             Some(label) => {
+                let label = require_nonempty("label", &label)?;
                 Self::refuse_label_in_use(db, &label).await?;
                 label
             }
             None => Self::suggest_id(db).await?,
         };
 
-        Self::create_roll(
+        let id = Self::create_roll(
             db,
             CreateRoll {
-                roll_id: label,
+                roll_id: label.clone(),
                 camera_id: Some(camera.id),
                 film_stock_id: Some(stock.id),
                 lens_id,
                 frame_count,
-                date_loaded: Some(date),
+                date_loaded: Some(date.clone()),
                 notes: input.notes,
                 ..Default::default()
             },
         )
-        .await
+        .await?;
+        Ok(LoadedRoll {
+            id,
+            label,
+            date,
+            lens_id,
+            frame_count,
+        })
     }
 }

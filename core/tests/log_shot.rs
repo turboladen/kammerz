@@ -609,3 +609,23 @@ async fn a_blank_date_is_refused_and_logs_nothing() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn a_fixed_lens_camera_with_no_recorded_lens_ignores_the_roll_default() {
+    let db = common::test_db().await;
+    let fixed_mount = mount_named(&db, "Fixed Lens").await;
+    let old_default = new_lens(&db, "Old default", fixed_mount).await;
+    let camera = new_camera(&db, fixed_mount, None).await;
+    let roll = new_roll(&db, Some(camera), Some(old_default)).await;
+
+    let logged = ShotService::log_shot(
+        &db,
+        LogShot {
+            roll_id: roll,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(logged.lens_id, None);
+}

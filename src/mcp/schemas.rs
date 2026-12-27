@@ -140,7 +140,8 @@ pub(crate) struct ArchiveRollArgs {
     pub roll: String,
     /// The date as `YYYY-MM-DD`. Leave it out for today.
     pub date: Option<String>,
-    /// Where the roll is stored, such as `Binder 3`. Recorded only when the roll has no location.
+    /// Where the roll is stored, such as `Binder 3`. A location that differs
+    /// from the one already recorded is refused.
     pub location: Option<String>,
 }
 

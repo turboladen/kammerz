@@ -6,7 +6,7 @@ use crate::error::{DbOptionExt, DomainError, DomainResult, OptionExt};
 use crate::friendly::{Op, friendly_txn_err};
 use crate::inputs::{CreateShot, LogShot, LoggedShot, ShotCorrection, UpdateShot};
 use crate::patch::{now_string, today_string, trim, trim_opt};
-use crate::services::camera_service::CameraService;
+use crate::services::camera_service::{CameraService, FIXED_LENS_MOUNT};
 use crate::services::roll_event_service::RollEventService;
 use crate::services::roll_service::{RollService, RollWithDetails};
 use crate::validate::{
@@ -353,8 +353,12 @@ impl ShotService {
         roll: &RollWithDetails,
     ) -> DomainResult<Option<i32>> {
         let roll_id = roll.id;
-        if let Some(fixed) = Self::fixed_lens_of(db, roll).await? {
-            return Ok(Some(fixed));
+        // A fixed-lens camera never falls through to another lens. When the
+        // catalog does not record its lens, the shot has none.
+        if let Some((camera, mount)) = Self::camera_and_mount(db, roll).await?
+            && mount.name == FIXED_LENS_MOUNT
+        {
+            return Ok(camera.default_lens_id);
         }
         let shots = Self::list_for_roll(db, roll_id).await?;
         let links = Self::get_lenses_for_roll_shots(db, roll_id).await?;
@@ -597,6 +601,13 @@ impl ShotService {
         }
 
         Self::check_named_lens(db, &roll, correction.lens_id).await?;
+        // A correction names one lens, and writing it replaces every link.
+        if correction.lens_id.is_some() && Self::get_lenses_for_shot(db, target.id).await?.len() > 1
+        {
+            return Err(DomainError::Validation(
+                "This shot has more than one lens. Change its lenses in the app.".to_string(),
+            ));
+        }
 
         let id = target.id;
         // An omitted lens maps to `None`, which `update_shot` reads as "leave

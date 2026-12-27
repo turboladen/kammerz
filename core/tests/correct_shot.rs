@@ -338,3 +338,58 @@ async fn a_fixed_lens_camera_refuses_a_different_lens_and_writes_nothing() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn a_lens_correction_on_a_shot_with_two_lenses_is_refused() {
+    let db = common::test_db().await;
+    let mount = mount_named(&db, "Nikon F").await;
+    let first = new_lens(&db, "First", mount).await;
+    let second = new_lens(&db, "Second", mount).await;
+    let third = new_lens(&db, "Third", mount).await;
+    let roll = new_roll(&db, None).await;
+    let id = add_shot(&db, roll, "1", Some(first)).await;
+    ShotService::set_lenses_for_shot(&db, id, vec![first, second])
+        .await
+        .unwrap();
+
+    let message = refusal(
+        ShotService::correct_shot(
+            &db,
+            roll,
+            "1",
+            ShotCorrection {
+                lens_id: Some(third),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err(),
+    );
+    assert_eq!(
+        message,
+        "This shot has more than one lens. Change its lenses in the app."
+    );
+    let mut links = ShotService::get_lenses_for_shot(&db, id).await.unwrap();
+    links.sort_unstable();
+    assert_eq!(links, vec![first, second]);
+
+    // A correction that names no lens leaves both links alone.
+    ShotService::correct_shot(
+        &db,
+        roll,
+        "1",
+        ShotCorrection {
+            aperture: Some("8".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        ShotService::get_lenses_for_shot(&db, id)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+}

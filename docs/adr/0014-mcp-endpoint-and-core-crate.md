@@ -107,6 +107,17 @@ or sets a cookie.
 - A fixed-lens camera that records no lens refuses any named lens.
 - With no token configured, `/mcp` and the paths under it answer 404 ahead of the app's page
   fallback.
+- `archive_roll` refuses a location that differs from the stored one, and with the stored date
+  again it records a first location.
+- A tool that records a dated fact refuses a blank date.
+- `update_shot` refuses to change the lens of a shot that has more than one, because it names a
+  single lens and would drop the others.
+- `log_shot` by camera picks the camera's one roll in the shooting phase, including a roll with no
+  load date and no shots. A roll assigned to a camera is taken as loaded in it.
+- The last-used lens is the lens of the highest frame, as in the app's shot dialog, not the lens of
+  the shot logged most recently.
+- Only `load_roll` checks a new label against existing ones ignoring case. The web app can still
+  store two labels that differ only in case, and the tools then refuse both until one is renamed.
 - A phone app is a non-goal, because it would need a public HTTPS endpoint.
 - The tools that check and then write rely on schema uniqueness for the races that would create a
   row (a roll's frame number, one lab record per roll, the roll label) and on the catalog having a
