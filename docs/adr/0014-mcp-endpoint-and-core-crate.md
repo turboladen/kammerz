@@ -100,7 +100,10 @@ or sets a cookie.
   exactly one match is required.
 - A film stock's label is the one the app's roll form shows, `Kodak Portra 400 (135, ISO 400)`.
   The catalog holds the same stock in several formats, and the format is the only thing that tells
-  them apart.
+  them apart. A speed is matched only when written `ISO n`, so a bare `120` names a format and
+  never a stock whose speed is 120.
+- Several labels equal to the name asked for are reported as an ambiguity; the looser word matching
+  runs only when no label equals it.
 - A name's words match the name alone. `copy 2`, `s/n 1234` and `sold` in a query must equal the
   label's `(Copy N)`, `(S/N x)` or `(sold)` suffix, so `Nikon F 3` never selects `Nikon F (Copy 3)`.
 - An owned lens has the label the app's lens dropdowns give it. A sold lens is labeled `(sold)` and

@@ -6,7 +6,7 @@
 //! [`to_mcp`](super::error::to_mcp) like any other domain error.
 
 use ::entity::{camera, film_stock, lab, lens};
-use kammerz_core::display::{camera_labels, film_stock_label, lens_labels};
+use kammerz_core::display::{camera_labels, film_stock_label, film_stock_label_of, lens_labels};
 use kammerz_core::error::{DomainError, DomainResult};
 use kammerz_core::services::{
     camera_service::CameraService,
@@ -53,7 +53,9 @@ pub(crate) fn pick<'a, T>(
         .iter()
         .filter(|(_, label)| label.to_lowercase() == wanted)
         .collect();
-    let matches = if exact.len() == 1 || (words.is_empty() && asked == Qualifiers::default()) {
+    // Several labels equal to the query are an ambiguity to report, never a
+    // reason to look further and settle on some other record.
+    let matches = if !exact.is_empty() || (words.is_empty() && asked == Qualifiers::default()) {
         exact
     } else {
         candidates
@@ -314,20 +316,62 @@ pub(crate) async fn lens(db: &DatabaseConnection, name: &str) -> DomainResult<le
     pick("lens", name, &candidates).cloned()
 }
 
-/// The film stock `name` refers to.
+/// The film stock `name` refers to. The name may carry the format (`135`) and
+/// the speed (`ISO 400`), as the app's label does.
 pub(crate) async fn film_stock(
     db: &DatabaseConnection,
     name: &str,
 ) -> DomainResult<film_stock::Model> {
-    let candidates: Vec<(film_stock::Model, String)> = FilmStockService::list_all(db)
-        .await?
-        .into_iter()
-        .map(|s| {
-            let label = film_stock_label(&s);
-            (s, label)
-        })
+    pick_film_stock(name, FilmStockService::list_all(db).await?)
+}
+
+fn pick_film_stock(name: &str, stocks: Vec<film_stock::Model>) -> DomainResult<film_stock::Model> {
+    let wanted = name.trim().to_lowercase();
+    let mut full: Vec<&film_stock::Model> = stocks
+        .iter()
+        .filter(|s| film_stock_label(s).to_lowercase() == wanted)
         .collect();
-    pick("film stock", name, &candidates).cloned()
+    if full.len() == 1 {
+        return Ok(full.remove(0).clone());
+    }
+
+    // The speed is matched only as `ISO n`, and the words are matched against
+    // a label without it, so a bare number such as `120` can name a format but
+    // never a stock whose speed happens to be 120.
+    let (plain, iso) = split_iso(&wanted);
+    let candidates: Vec<(&film_stock::Model, String)> = stocks
+        .iter()
+        .filter(|s| iso.is_none_or(|iso| s.iso == Some(iso)))
+        .map(|s| (s, film_stock_label_of(&s.brand, &s.name, &s.format, None)))
+        .collect();
+    if candidates.is_empty() {
+        let all: Vec<((), String)> = stocks.iter().map(|s| ((), film_stock_label(s))).collect();
+        return Err(DomainError::Validation(format!(
+            "No film stock matches \"{name}\". Known: {}.",
+            known_list(&all)
+        )));
+    }
+    pick("film stock", &plain, &candidates).map(|stock| (*stock).clone())
+}
+
+/// Splits a film stock query (in lower case) into its other words and the
+/// speed it names as `iso n`. Brackets and commas around either are dropped.
+fn split_iso(query: &str) -> (String, Option<i32>) {
+    let bare = |word: &str| word.trim_matches(['(', ')', ',']).to_string();
+    let mut iso = None;
+    let mut plain: Vec<String> = Vec::new();
+    let mut words = query.split_whitespace().peekable();
+    while let Some(word) = words.next() {
+        let speed = words.peek().and_then(|next| bare(next).parse::<i32>().ok());
+        match (bare(word).as_str(), speed) {
+            ("iso", Some(speed)) => {
+                iso = Some(speed);
+                words.next();
+            }
+            _ => plain.push(bare(word)),
+        }
+    }
+    (plain.join(" "), iso)
 }
 
 /// The lab `name` refers to.
@@ -346,6 +390,7 @@ pub(crate) async fn lab(db: &DatabaseConnection, name: &str) -> DomainResult<lab
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ::entity::film_stock::{FilmFormat, FilmStockType};
 
     fn named(labels: &[&str]) -> Vec<(usize, String)> {
         labels
@@ -537,6 +582,66 @@ mod tests {
         assert_eq!(*pick("camera", "f3 serial 9876", &c).unwrap(), 1);
         assert_eq!(*pick("camera", "m6", &c).unwrap(), 2);
         assert_eq!(*pick("camera", "m6 sold", &c).unwrap(), 2);
+    }
+
+    #[test]
+    fn pick_reports_several_exact_matches_and_looks_no_further() {
+        let c = named(&["Copy 2", "Copy 2", "Film Lab (Copy 2)"]);
+        let err = message(pick("lab", "Copy 2", &c).unwrap_err());
+        assert_eq!(
+            err,
+            "\"Copy 2\" matches more than one lab: Copy 2, Copy 2. Say which."
+        );
+    }
+
+    fn stock(id: i32, name: &str, format: FilmFormat, iso: Option<i32>) -> film_stock::Model {
+        film_stock::Model {
+            id,
+            brand: "Acme".into(),
+            name: name.into(),
+            format,
+            exposure_count: None,
+            stock_type: FilmStockType::ColorNegative,
+            iso,
+            notes: None,
+            created_at: "2026-01-01".into(),
+            updated_at: "2026-01-01".into(),
+        }
+    }
+
+    #[test]
+    fn a_film_speed_never_stands_in_for_a_format() {
+        let only_135 = vec![stock(1, "Daylight", FilmFormat::F135, Some(120))];
+        assert!(pick_film_stock("Acme Daylight 120", only_135.clone()).is_err());
+        assert_eq!(
+            pick_film_stock("Acme Daylight 135", only_135.clone())
+                .unwrap()
+                .id,
+            1
+        );
+        assert_eq!(pick_film_stock("daylight", only_135).unwrap().id, 1);
+
+        let both = vec![
+            stock(1, "Daylight", FilmFormat::F135, Some(120)),
+            stock(2, "Daylight", FilmFormat::F120, Some(100)),
+        ];
+        assert_eq!(pick_film_stock("daylight 120", both.clone()).unwrap().id, 2);
+        assert!(pick_film_stock("daylight", both).is_err());
+    }
+
+    #[test]
+    fn a_film_stock_is_found_by_the_apps_label_whole_or_in_part() {
+        let stocks = vec![
+            stock(1, "Portra 400", FilmFormat::F135, Some(400)),
+            stock(2, "Portra 400", FilmFormat::F120, Some(400)),
+            stock(3, "Portra 400", FilmFormat::F135, Some(800)),
+        ];
+        let found = |name: &str| pick_film_stock(name, stocks.clone()).map(|s| s.id);
+        assert_eq!(found("Acme Portra 400 (120, ISO 400)").unwrap(), 2);
+        assert_eq!(found("portra 400 (135, iso 800)").unwrap(), 3);
+        assert_eq!(found("portra 120").unwrap(), 2);
+        assert!(found("portra 400 135").is_err());
+        assert!(found("portra iso 1600").is_err());
     }
 
     #[test]

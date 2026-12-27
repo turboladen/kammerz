@@ -699,13 +699,15 @@ impl ShotService {
 }
 
 /// The first and last frame a label covers: a frame number covers itself, and
-/// a range such as `21-24` covers each frame in it. Any other label is `None`.
+/// a range such as `21-24` covers each frame in it, whichever dash separates
+/// it. Any other label is `None`.
 fn frame_span(label: &str) -> Option<(i64, i64)> {
     let label = label.trim();
     if let Ok(frame) = label.parse::<i64>() {
         return Some((frame, frame));
     }
-    let (first, last) = label.split_once('-')?;
+    // An en dash or em dash separates a range as well as a hyphen does.
+    let (first, last) = label.split_once(['-', '\u{2013}', '\u{2014}'])?;
     let first = first.trim().parse::<i64>().ok()?;
     let last = last.trim().parse::<i64>().ok()?;
     (first <= last).then_some((first, last))
